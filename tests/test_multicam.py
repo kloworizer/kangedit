@@ -287,11 +287,11 @@ def test_link_button_and_unlinked_drag(window, qapp):
     window.set_project(p)
     window.show()
     qapp.processEvents()
-    tl, b = window.tl, window.timeline.btn_link
+    tl, b = window.tl, window.timeline.act_link
     tl.selected = p.clips[0].id
     tl.selection_changed.emit(p.clips[0].id)
     assert b.isEnabled() and b.isChecked()
-    b.click()                                                    # unlink the clip's angles
+    b.trigger()                                                  # unlink the clip's angles
     o = next(x for x in p.overlays if x.link == p.clips[0].id)
     assert not o.linked and not b.isChecked() and window._moment_clip() == p.clips[0].id
     tl.pps = 50.0

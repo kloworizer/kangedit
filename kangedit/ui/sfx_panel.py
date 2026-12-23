@@ -85,7 +85,7 @@ class SoundPanel(QWidget):
         self.b_stop.setToolTip("Stop the sound preview")
         self.b_stop.clicked.connect(self.stop_preview)
         self.b_add = QPushButton("＋ Add at playhead")
-        self.b_add.setObjectName("primary")
+        self.b_add.setObjectName("strong")
         self.b_add.clicked.connect(self._add_online)
         self.b_more = QPushButton("More results")
         self.b_more.clicked.connect(lambda: self.search(more=True))
@@ -212,7 +212,7 @@ class SoundPanel(QWidget):
         v.addWidget(self.ed_link)
         row = QHBoxLayout()
         self.b_music = QPushButton("♪ Add to timeline")
-        self.b_music.setObjectName("primary")
+        self.b_music.setObjectName("strong")
         self.b_music.setToolTip("Download the track, extract its sound and lay it under the whole edit "
                                 "(at 50% volume: select it on the timeline to change)")
         self.b_music.clicked.connect(self._get_music)

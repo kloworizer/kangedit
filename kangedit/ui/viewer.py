@@ -10,9 +10,10 @@ from typing import Optional
 
 import numpy as np
 from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTimer, QUrl, Signal, QPointF
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QFontMetricsF, QTransform
+from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QImage, QPainter, QPainterPath, QPen, QFontMetricsF, QTransform
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget, QStyle
+from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QStyle, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from .. import motion, reframe, spherical
 from ..captions import POP_MS, POP_SCALE, WORD_SCALE, Caption, caption_color, caption_layout, wrap_words
@@ -24,15 +25,51 @@ from ..fonts import ensure_qt_font
 from ..models import OverlayClip, Project, TextClip, TimelineClip
 from ..titles import text_state
 from ..preview import Look, OverlayShot, PreviewEngine, Rendered, Shot
+from .media_bin import dropped_media
 from .platform_overlay import draw_platform_overlay
 from .source_view import SourcePanel
 from .text_render import draw_text, text_rect
-from .theme import fmt_time
+from .theme import HINT, fmt_time
 
 ADJUST_MODES = [("on", "Color: on"), ("playback", "Color: off while playing"), ("off", "Color: off")]
 
 
+class StartPanel(QWidget):
+    """The viewer of an empty project: where to drop footage, and a button to choose it."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        title = QLabel("Drop your videos and photos here")
+        title.setStyleSheet("background: transparent; font-size: 18px; font-weight: 600;")
+        sub = QLabel("Then Auto Edit picks the best moments and builds the edit for you.")
+        sub.setStyleSheet(f"background: transparent; color: {HINT};")
+        sub.setWordWrap(True)
+        self.btn_import = QPushButton("Import footage…")
+        self.btn_import.setObjectName("primary")
+        self.btn_import.setToolTip("Choose video files and pictures (Ctrl+I)")
+        self.btn_import.setFocusPolicy(Qt.NoFocus)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 16, 24, 16)
+        lay.setSpacing(10)
+        lay.addStretch(1)
+        for w in (title, sub):
+            w.setAlignment(Qt.AlignCenter)
+            lay.addWidget(w)
+        lay.addSpacing(4)
+        lay.addWidget(self.btn_import, 0, Qt.AlignHCenter)
+        lay.addStretch(1)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor("#4a4e58"), 1.5, Qt.DashLine))
+        p.setBrush(QColor("#141518"))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 10, 10)
+
+
 class Canvas(QWidget):
+    files_dropped = Signal(list)               # video / picture files dropped on the viewer
     text_pressed = Signal(str)                 # a title was clicked (before a possible drag)
     text_dragged = Signal(str, float, float)   # title id, new anchor x / y (0..1 of the frame)
     text_released = Signal(str, bool)          # title id, whether it was moved
@@ -65,7 +102,10 @@ class Canvas(QWidget):
         self._font_ready = ""
         self.layout = None
         self.out_h = 1080
-        self.message = "Import footage and press Auto Edit"
+        self.message = ""
+        self.start = StartPanel(self)
+        self.start.hide()
+        self.setAcceptDrops(True)
         self.show_guides = False
         self.platform_overlay = ""             # PLATFORM_OVERLAYS key: app interface drawn over the picture
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -74,12 +114,26 @@ class Canvas(QWidget):
     def sizeHint(self):
         return QSize(800, 450)
 
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        m = min(28, self.height() // 12)
+        self.start.setGeometry(self.rect().adjusted(m, m, -m, -m))
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        paths = dropped_media(e.mimeData())
+        if paths:
+            self.files_dropped.emit(paths)
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor("#0d0e10"))
         if self.image is None:
-            p.setPen(QColor("#6b6e76"))
-            p.drawText(self.rect(), Qt.AlignCenter, self.message)
+            p.setPen(QColor(HINT))
+            p.drawText(self.rect().adjusted(16, 8, -16, -8), Qt.AlignCenter | Qt.TextWordWrap, self.message)
             return
         iw, ih = self.image.width(), self.image.height()
         s = min(self.width() / iw, self.height() / ih)
@@ -303,7 +357,10 @@ class Viewer(QWidget):
     use_source = Signal(str, float, float, str)   # footage id, in, out, "insert" | "append"
     transcribe_source = Signal(str)            # footage id
 
-    PREVIEW_SHORT = 540
+    quality_changed = Signal(int)              # the preview's short side in pixels
+
+    # The preview's short side: small is smooth on any computer, larger shows focus and fine detail.
+    QUALITIES = {540: "540p: fastest", 720: "720p", 1080: "1080p: sharpest, needs a fast computer"}
 
     def __init__(self, project: Project, parent=None):
         super().__init__(parent)
@@ -329,6 +386,7 @@ class Viewer(QWidget):
         # Source mode: a file from the Media panel plays on its own (a one-clip project of it), with its sound;
         # the timeline's project, playhead and sound are kept to come back to.
         self.mode = "timeline"
+        self.preview_short = 540
         self.source_fid = ""
         self.marks: dict[str, list] = {}   # footage id -> [in, out] (None: not set)
         self._timeline: Optional[tuple] = None   # (project, playhead, sound file, sound valid) while in Source
@@ -355,6 +413,7 @@ class Viewer(QWidget):
                        (self.btn_play, "Play / Pause (Space)"), (self.btn_next, "Next clip (Down)"),
                        (self.btn_end, "Go to end (End)")):
             b.setToolTip(tip)
+            b.setStyleSheet("padding: 5px 4px;")
             b.setFixedWidth(34)
         self.btn_play.clicked.connect(self.toggle_play)
         self.btn_start.clicked.connect(lambda: self.seek(0))
@@ -373,8 +432,25 @@ class Viewer(QWidget):
         self.cb_adjust.setToolTip("Color profile, LUTs and grading in the viewer.\n"
                                   "Turn them off for lighter playback: export always includes them.")
         self.cb_adjust.currentIndexChanged.connect(lambda _: self.set_adjust_mode(self.cb_adjust.currentData()))
+        self.btn_quality = QToolButton(text="540p")
+        self.btn_quality.setObjectName("tool")
+        self.btn_quality.setToolTip("Preview quality: how sharp the picture is here. Lower it when playback "
+                                    "stutters.\nExport is always in full quality. (Proxies show no more detail "
+                                    "than the proxy files have.)")
+        self.btn_quality.setPopupMode(QToolButton.InstantPopup)
+        self.quality_menu = QMenu("Preview quality", self)
+        self.quality_actions: dict[int, QAction] = {}
+        group = QActionGroup(self)
+        for q, label in self.QUALITIES.items():
+            a = QAction(label, self, checkable=True, checked=q == self.preview_short)
+            a.triggered.connect(lambda _=False, k=q: self.set_quality(k))
+            group.addAction(a)
+            self.quality_menu.addAction(a)
+            self.quality_actions[q] = a
+        self.btn_quality.setMenu(self.quality_menu)
         self.btn_full = QPushButton("⛶")
         self.btn_full.setFixedWidth(36)
+        self.btn_full.setStyleSheet("padding: 5px 4px;")
         self.btn_full.setToolTip("Full screen preview (F11, or double-click the picture). Esc to leave.")
         self.btn_full.clicked.connect(self.toggle_fullscreen)
         self.canvas.background_activated.connect(self.toggle_fullscreen)
@@ -382,7 +458,7 @@ class Viewer(QWidget):
 
         # Shown while the preview sound is being mixed again after a change (music, sounds, volume, trims):
         # playback has the sound from before the change until then.
-        self.lbl_audio = QLabel("♪ updating")
+        self.lbl_audio = QLabel("♪…")       # short: it must not widen the window on a small screen
         self.lbl_audio.setStyleSheet("color: #1e1f22; background: #f0b429; border-radius: 4px; padding: 1px 6px;")
         self.lbl_audio.setToolTip("The preview sound is being mixed again after your last change. Until it is "
                                   "ready, playback has the sound from before (a music track or sound just added "
@@ -411,6 +487,7 @@ class Viewer(QWidget):
         self.source_panel.use.connect(lambda how: self.use_source.emit(self.source_fid, *self.marked_range(), how))
         self.source_panel.transcribe.connect(lambda: self.transcribe_source.emit(self.source_fid))
         bar = QHBoxLayout()
+        bar.setSpacing(4)
         bar.addWidget(self.btn_timeline)
         bar.addWidget(self.btn_source)
         bar.addWidget(self.lbl_time)
@@ -421,16 +498,39 @@ class Viewer(QWidget):
         bar.addStretch(1)
         bar.addWidget(self.lbl_info)
         bar.addWidget(self.cb_adjust)
+        bar.addWidget(self.btn_quality)
         bar.addWidget(self.btn_full)
         # Keys go to the viewer (full screen playback keys), never to a focused button.
         for w in (self.btn_start, self.btn_prev, self.btn_play, self.btn_next, self.btn_end, self.cb_adjust,
-                  self.btn_full):
+                  self.btn_quality, self.btn_full):
             w.setFocusPolicy(Qt.NoFocus)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
         lay.addWidget(self.canvas, 1)
         lay.addLayout(bar)
         lay.addWidget(self.source_panel)
+
+    # ------------------------------------------------------------------ empty project, quality
+    def show_start(self, has_footage: bool, has_clips: bool):
+        """What an empty viewer says: drop footage here, or (footage, but no edit yet) what to do next."""
+        self.canvas.start.setVisible(not has_footage and not has_clips)
+        if not has_clips and self.mode == "timeline":
+            self.canvas.message = ("Press 2. Auto Edit to build the edit from your footage,\n"
+                                   "or drag footage from Media onto the timeline.")
+            self.canvas.update()
+
+    def set_quality(self, short: int):
+        """The preview's short side (a QUALITIES key), also while playing."""
+        if short not in self.QUALITIES or short == self.preview_short:
+            return
+        self.preview_short = short
+        self.btn_quality.setText(f"{short}p")
+        self.quality_actions[short].setChecked(True)
+        if self.playing:
+            self._restart_playback()
+        else:
+            self.refresh()
+        self.quality_changed.emit(short)
 
     # ------------------------------------------------------------------ full screen
     def is_fullscreen(self) -> bool:
@@ -778,7 +878,7 @@ class Viewer(QWidget):
         self.player.pause()
         self._play_shots = self._shots()
         self._play_overlays = self._overlay_shots()
-        self.engine.start_playback(self._play_shots, self._look(), self._play_t0, None,
+        self.engine.start_playback(self._play_shots, self._look(self._play_overlays), self._play_t0, None,
                                    self.project.settings.fps)
 
     def _tick(self):
@@ -829,16 +929,19 @@ class Viewer(QWidget):
     def preview_size(self) -> tuple[int, int]:
         s = self.project.settings
         tw, th = frame_size(s.aspect, s.resolution)
-        k = self.PREVIEW_SHORT / min(tw, th)
+        k = min(self.preview_short, tw, th) / min(tw, th)      # (no larger than the finished video)
         return max(2, int(tw * k) // 2 * 2), max(2, int(th * k) // 2 * 2)
 
-    def _look(self) -> Look:
+    def _look(self, overlays: Optional[tuple] = None) -> Look:
+        """overlays: the overlay layers when the caller has them already (() when it doesn't need them), as
+        copying them takes a while."""
         s = self.project.settings
         tw, th = self.preview_size()
         color = self.adjust_mode == "on" or (self.adjust_mode == "playback" and not self.playing)
         end = self.project.duration
         fi, fo = s.fades(end)
-        return Look(s.use_proxies, s.fit_mode, tw, th, self.PREVIEW_SHORT, color, fi, fo, end, self._overlay_shots())
+        return Look(s.use_proxies, s.fit_mode, tw, th, min(tw, th), color, fi, fo, end,
+                    self._overlay_shots() if overlays is None else overlays)
 
     def _overlay_shots(self) -> tuple:
         """The overlay layers (private copies), bottom layer first."""
@@ -950,7 +1053,7 @@ class Viewer(QWidget):
         self.canvas.texts = self.project.texts
         self.canvas.text_t = t if self._override is None else -1.0
         self.canvas.overlay_boxes = self.overlay_boxes(t) if self._override is None else []
-        self.canvas.overlay_gain = self._look().fade_gain(t)
+        self.canvas.overlay_gain = self._look(()).fade_gain(t)
         st = self.project.settings.captions
         if self._override is None and st.enabled and self.mode == "timeline":
             for c in self.captions:

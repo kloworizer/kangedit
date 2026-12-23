@@ -4,6 +4,8 @@ import os
 import tempfile
 
 ACCENT = "#4f8cff"
+ON_BG, ON_BORDER, ON_TEXT = "#2b3a57", "#42639c", "#cfe0ff"   # something switched on: quieter than the main action
+HINT = "#8b909a"         # hints and secondary text: 5:1 or more on the dark backgrounds, so they can be read
 CLIP_COLORS = ["#3b6fb6", "#3f8f6b", "#8a5cb8", "#b5733a", "#3a8fa3", "#a34a6a", "#6f8a3a", "#5a62b8"]
 
 
@@ -31,12 +33,19 @@ QDockWidget::title {{ background: #24262b; padding: 5px 8px; font-weight: 600; }
 QToolBar {{ background: #24262b; border: none; spacing: 4px; padding: 3px; }}
 QToolButton {{ padding: 5px 9px; border-radius: 4px; }}
 QToolButton:hover {{ background: #33363d; }}
-QToolButton:checked {{ background: {ACCENT}; color: white; }}
+QToolButton:checked {{ background: {ON_BG}; color: {ON_TEXT}; }}
+QToolButton:disabled {{ color: #6b6e76; }}
+QToolButton#tool {{ padding: 5px; }}
+QToolButton#tool[on="true"] {{ background: {ON_BG}; }}
+QToolButton#tool::menu-indicator {{ image: none; }}
 QPushButton {{ background: #2e3138; border: 1px solid #3a3d45; padding: 5px 12px; border-radius: 4px; }}
 QPushButton:hover {{ background: #383c44; }}
 QPushButton:pressed {{ background: #24262b; }}
 QPushButton:disabled {{ color: #6b6e76; }}
-QPushButton#toggle:checked {{ background: {ACCENT}; border-color: {ACCENT}; color: white; }}
+QPushButton:checked {{ background: {ON_BG}; border-color: {ON_BORDER}; color: {ON_TEXT}; }}
+QPushButton#strong {{ background: {ON_BG}; border-color: {ON_BORDER}; color: {ON_TEXT}; font-weight: 600; }}
+QPushButton#strong:hover {{ background: #354868; }}
+QPushButton#strong:disabled {{ background: #2e3138; border-color: #3a3d45; color: #6b6e76; }}
 QPushButton#primary {{ background: {ACCENT}; border-color: {ACCENT}; color: white; font-weight: 600; }}
 QPushButton#primary:hover {{ background: #6a9dff; }}
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit {{
@@ -90,6 +99,22 @@ def fmt_time(t: float, fps: float = 30.0, frames: bool = True) -> str:
     if frames:
         return f"{base}:{int((t - int(t)) * fps):02d}"
     return base
+
+
+def num(text: str) -> str:
+    """A formatted number with the system's decimal sign, as the number boxes show it ("0,50" next to "0.50"
+    reads as two different things)."""
+    from PySide6.QtCore import QLocale
+    return text.replace(".", QLocale().decimalPoint())
+
+
+def set_primary(button, on: bool) -> None:
+    """Make a button the window's one solid blue button (its main action), or an ordinary one."""
+    name = "primary" if on else ""
+    if button.objectName() != name:
+        button.setObjectName(name)
+        button.style().unpolish(button)
+        button.style().polish(button)
 
 
 def compact_combos(root, chars: int = 10) -> None:

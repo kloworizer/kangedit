@@ -69,7 +69,7 @@ from .layer_panel import PLACEMENTS, LayerPanel
 from .media_bin import MediaBin
 from .sfx_panel import SoundPanel
 from .text_panel import TextPanel
-from .theme import compact_combos, fmt_time
+from .theme import HINT, compact_combos, fmt_time, set_primary
 from .timeline import MAX_LAYERS, OV_Y, TimelinePanel
 from .tour import TourOverlay, TourStep
 from .tray import Tray
@@ -127,6 +127,7 @@ class MainWindow(QMainWindow):
     audio_failed = Signal(int, str)        # the preview sound couldn't be made: the reason
     update_checked = Signal(object, str, bool)   # updater.Release or None, error, asked by the user
     analysis_ready = Signal(str, object)   # footage id, Analysis (from worker threads)
+    autosaved = Signal(object)             # autosave.Job that has ended (from its thread)
     refine_status = Signal(str)            # the full analysis running in the background (from its thread)
 
     def __init__(self):
@@ -187,12 +188,12 @@ class MainWindow(QMainWindow):
         d_bin.setFeatures(QDockWidget.NoDockWidgetFeatures)   # fixed in place; the border still resizes it
         self.addDockWidget(Qt.LeftDockWidgetArea, d_bin)
         tabs = RefineTabs()
-        tabs.add(self.inspector, "🎨 Clip")
-        tabs.add(self.layer_panel, "🧩 Layer")
-        tabs.add(self.caps_panel, "💬 Captions")
-        tabs.add(self.text_panel, "🔤 Text")
-        tabs.add(self.sfx_panel, "🔊 Sounds")
-        tabs.add(self.edit_text, "🗒 Transcript")
+        tabs.add(self.inspector, "Clip")
+        tabs.add(self.layer_panel, "Layer")
+        tabs.add(self.caps_panel, "Captions")
+        tabs.add(self.text_panel, "Text")
+        tabs.add(self.sfx_panel, "Sounds")
+        tabs.add(self.edit_text, "Transcript")
         tabs.setTabToolTip(0, "Colour, log conversion, reframe, rotation, speed, volume and transition of the selected clip "
                               "(on the main track or a video layer)")
         tabs.setTabToolTip(1, "Video layers: position, size, crop, rotation, opacity, fades and volume of the clip "
@@ -206,7 +207,7 @@ class MainWindow(QMainWindow):
         self.right_tabs = tabs
         for panel in (self.inspector, self.layer_panel, self.caps_panel, self.text_panel, self.sfx_panel):
             compact_combos(panel)
-        compact_combos(self.viewer, 6)          # its controls row sets the window's narrowest
+        compact_combos(self.viewer, 5)          # its controls row sets the window's narrowest
         d_right = QDockWidget("3. Refine", self)
         d_right.setObjectName("clip")
         d_right.setWidget(tabs)
@@ -214,15 +215,14 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.RightDockWidgetArea, d_right)
         # It starts wide enough for the widest tab (plus its scroll bar), and can be dragged narrower, but never
         # so narrow that a tab is hidden: the pages then scroll sideways. The width chosen is remembered.
-        need = max(p.minimumSizeHint().width() for p in (self.inspector.widget(), self.text_panel.widget(),
-                                                          self.layer_panel.widget(), self.caps_panel,
-                                                          self.sfx_panel)) + 24
+        need = max(self.inspector.natural_width(),
+                   *(p.minimumSizeHint().width() for p in (self.text_panel.widget(), self.layer_panel.widget(),
+                                                           self.caps_panel, self.sfx_panel))) + 24
         d_right.setMinimumWidth(max(REFINE_MIN_WIDTH, tabs.tabs_width()))
         self._right_width = max(370, need, d_right.minimumWidth())
-        saved = self.qs.value("refine_width", 0, type=int)
-        self.resizeDocks([d_bin, d_right], [430, saved if saved >= d_right.minimumWidth() else self._right_width],
-                         Qt.Horizontal)
         self.d_bin, self.d_right = d_bin, d_right
+        self._settling = True            # opening: the panels follow the window until it has its size (maximized)
+        self._fit_panels()
 
         self._build_actions()
         self._build_toolbar()
@@ -241,6 +241,7 @@ class MainWindow(QMainWindow):
         self._audio_timer = QTimer(self, singleShot=True, interval=700)
         self._audio_timer.timeout.connect(self._render_audio)
         QTimer.singleShot(800, self._offer_legacy_cache)
+        self._autosave_job: Optional[autosave.Job] = None
         self._autosave_timer = QTimer(self, interval=autosave.AUTOSAVE_SECONDS * 1000)
         self._autosave_timer.timeout.connect(self._autosave)
         self._autosave_timer.start()
@@ -251,8 +252,33 @@ class MainWindow(QMainWindow):
             self.tl.set_heights(heights)
             self.timeline._sync_heights()
         self._updater = None
+        self._update_flow()
         if self.a_auto_update.isChecked() and not os.environ.get("KANGEDIT_SETTINGS_DIR"):
             QTimer.singleShot(4000, lambda: self.check_updates(manual=False))
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self._settling:
+            self._fit_panels()
+            QTimer.singleShot(300, lambda: setattr(self, "_settling", False))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self._settling and self.isVisible():
+            self._fit_panels()
+
+    def _fit_panels(self):
+        """The panels' starting sizes for this window: on a small screen the Media panel is narrower and the
+        timeline gets the height its lanes need, up to half (a third or so when there is plenty)."""
+        saved = self.qs.value("refine_width", 0, type=int)
+        right = saved if saved >= self.d_right.minimumWidth() else self._right_width
+        room = self.width() - right - self.viewer.minimumSizeHint().width() - 12
+        media = max(self.bin.minimumSizeHint().width(), min(430, int(self.width() * 0.29), room))
+        self.resizeDocks([self.d_bin, self.d_right], [media, right], Qt.Horizontal)
+        total = max(3, sum(self.split.sizes()))
+        lanes = self.timeline.lanes_height()
+        height = max(total // 3, min(lanes, total // 2))
+        self.split.setSizes([total - height, height])
 
     # ================================================================== construction
     def _act(self, text, slot, shortcut=None, tip=None) -> QAction:
@@ -475,6 +501,9 @@ class MainWindow(QMainWindow):
         self.viewer.set_adjust_mode(self.qs.value("viewer_color", "on", type=str))
         self.a_adjust[self.viewer.adjust_mode].setChecked(True)
         self.viewer.adjust_mode_changed.connect(self._adjust_mode_changed)
+        self.viewer.set_quality(self.qs.value("preview_quality", 540, type=int))
+        self.viewer.quality_changed.connect(self._quality_changed)
+        m.addMenu(self.viewer.quality_menu)
         a = QAction("Rule-of-thirds guides", self, checkable=True)
         a.toggled.connect(lambda v: (setattr(self.viewer.canvas, "show_guides", v), self.viewer.canvas.update()))
         m.addAction(a)
@@ -529,7 +558,7 @@ class MainWindow(QMainWindow):
 
         def arrow():
             lbl = QLabel(" › ")
-            lbl.setStyleSheet("color: #5d6068; font-size: 16px;")
+            lbl.setStyleSheet(f"color: {HINT}; font-size: 16px;")
             return lbl
 
         def group(*widgets) -> QWidget:
@@ -547,7 +576,6 @@ class MainWindow(QMainWindow):
         bar.add(group(self.btn_import, arrow()))
 
         self.btn_auto = QPushButton("2. ✨ Auto Edit")
-        self.btn_auto.setObjectName("primary")
         self.btn_auto.setToolTip("Find the best moments and build the edit (Short or Long format)")
         self.btn_auto.clicked.connect(self.auto_edit_dialog)
         b_short, b_long = QPushButton("−"), QPushButton("+")
@@ -566,10 +594,10 @@ class MainWindow(QMainWindow):
         refine = QLabel("3. Refine")
         refine.setStyleSheet("color: #9aa0ab;")
         btns = [refine]
-        for text, tab, tip in (("🎨 Color", self.inspector, "Colour, reframe and audio of the selected clip (main track or a video layer)"),
-                               ("💬 Captions", self.caps_panel, "Generate and edit captions"),
-                               ("🔤 Text", self.text_panel, "Add animated titles and text"),
-                               ("🔊 Sounds", self.sfx_panel, "Add sound effects")):
+        for text, tab, tip in (("Color", self.inspector, "Colour, reframe and audio of the selected clip (main track or a video layer)"),
+                               ("Captions", self.caps_panel, "Generate and edit captions"),
+                               ("Text", self.text_panel, "Add animated titles and text"),
+                               ("Sounds", self.sfx_panel, "Add sound effects")):
             b = QToolButton(text=text)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, w=tab: self.show_refine(w))
@@ -606,7 +634,6 @@ class MainWindow(QMainWindow):
         bar.add(group(self.grp_frame, arrow()))
 
         self.btn_export = QPushButton("4. ⬆ Export")
-        self.btn_export.setObjectName("primary")
         self.btn_export.setToolTip("Render the finished video (Ctrl+E)")
         self.btn_export.clicked.connect(self.export_dialog)
         self.btn_help = QToolButton(text=" ? ")
@@ -711,16 +738,18 @@ class MainWindow(QMainWindow):
         self.timeline.magnet_changed.connect(self._magnet_changed)
         self.timeline.set_magnetic(self.qs.value("magnetic", True, type=bool))
         self.timeline.btn_delete.clicked.connect(lambda: self.clip_action("delete", self.tl.selected))
-        self.timeline.btn_hook.clicked.connect(lambda: self.new_hook())
+        self.timeline.act_hook.triggered.connect(lambda: self.new_hook())
         self.timeline.btn_undo.clicked.connect(self.undo)
         self.timeline.btn_redo.clicked.connect(self.redo)
-        self.timeline.btn_alt.clicked.connect(lambda: self.clip_action("alt_moment", self._moment_clip()))
-        self.timeline.btn_link.clicked.connect(lambda: self.toggle_link())
+        self.timeline.act_alt.triggered.connect(lambda: self.clip_action("alt_moment", self._moment_clip()))
+        self.timeline.act_link.triggered.connect(lambda: self.toggle_link())
         for sig in (self.tl.selection_changed, self.tl.overlay_selected):
             sig.connect(lambda *_: self._sync_link_button())
 
         self.bin.import_requested.connect(self.import_dialog)
         self.bin.files_dropped.connect(self.import_files)
+        cv.files_dropped.connect(self.import_files)
+        cv.start.btn_import.clicked.connect(self.import_dialog)
         self.bin.action.connect(self.bin_action)
         self.bin.log_profile.connect(self.set_log_profile)
 
@@ -753,6 +782,7 @@ class MainWindow(QMainWindow):
         self.update_checked.connect(self._on_update_checked)
         self.analysis_ready.connect(self._on_analysis_ready)
         self.refine_status.connect(self._on_refine_status)
+        self.autosaved.connect(self._on_autosaved)
 
     # ================================================================== project state
     def _sync_project_controls(self):
@@ -810,6 +840,10 @@ class MainWindow(QMainWindow):
                                  "playback": "Color adjustments are hidden while playing (export unaffected)",
                                  "off": "Viewer shows the picture as recorded (export unaffected)"}[mode])
 
+    def _quality_changed(self, short: int):
+        self.qs.setValue("preview_quality", short)
+        self.lbl_status.setText(f"Preview quality: {short}p (export is always in full quality)")
+
     def _toggle_proxies(self, on: bool):
         self.project.settings.use_proxies = on
         self.viewer.refresh()
@@ -838,6 +872,10 @@ class MainWindow(QMainWindow):
         else:
             hint = ""
         self.lbl_next.setText(hint)
+        # One solid blue button: the next step (with no footage yet, the viewer's Import button).
+        set_primary(self.btn_auto, bool(p.footage) and not p.clips)
+        set_primary(self.btn_export, bool(p.clips))
+        self.viewer.show_start(bool(p.footage), bool(p.clips))
 
     def copy_system_info(self):
         from .. import sysinfo
@@ -881,10 +919,8 @@ class MainWindow(QMainWindow):
             self.showMaximized()
         for d in (self.d_bin, self.d_right):
             d.show()
-        self.resizeDocks([self.d_bin, self.d_right], [430, self._right_width], Qt.Horizontal)
-        total = max(3, sum(self.split.sizes()))
-        self.split.setSizes([total * 2 // 3, total - total * 2 // 3])
         self.tl.set_heights(DEFAULT_HEIGHTS, emit=True)
+        self._fit_panels()
         self.timeline._sync_heights()
         self.timeline.area.verticalScrollBar().setValue(0)
         self.right_tabs.setCurrentIndex(0)
@@ -952,11 +988,10 @@ class MainWindow(QMainWindow):
 
     def _sync_link_button(self):
         targets = self._link_targets()
-        b = self.timeline.btn_link
+        b = self.timeline.act_link
         b.setEnabled(bool(targets))
         on = bool(targets) and all(o.linked for o in targets)
         b.setChecked(on)
-        b.setText("🔗 Linked" if on else "⛓ Unlinked" if targets else "🔗 Link")
 
     def toggle_link(self, item: str = ""):
         """Unlink the camera angles (edit them on their own) when they are all linked, else link them again
@@ -997,6 +1032,7 @@ class MainWindow(QMainWindow):
 
     def set_project(self, project: Project):
         self.tasks.cancel_all()
+        self._wait_autosave()
         autosave.clear_recovery()      # the previous project was saved or discarded
         self.project = project
         self.analyses = {}
@@ -1027,6 +1063,7 @@ class MainWindow(QMainWindow):
 
     # ================================================================== file ops
     def _confirm_discard(self) -> bool:
+        self._wait_autosave()
         if not self.project.dirty:
             return True
         r = QMessageBox.question(self, APP_NAME, "Save changes to the current project?",
@@ -1118,6 +1155,7 @@ class MainWindow(QMainWindow):
                 return False
             if not path.endswith(Project.FILE_EXT):
                 path += Project.FILE_EXT
+        self._wait_autosave()
         try:
             self._backup(path, min_interval=60.0)
             self.project.save(path)
@@ -1140,6 +1178,7 @@ class MainWindow(QMainWindow):
 
     def _keep_version(self, label: str = "", min_interval: float = 0.0):
         """Add the project as it is now to its version history (a failure never stops the work)."""
+        self._wait_autosave()           # (it writes a version too)
         try:
             history.record(self.project, label, min_interval)
         except (OSError, ValueError) as e:
@@ -1147,6 +1186,7 @@ class MainWindow(QMainWindow):
 
     def version_history(self):
         """File → Version history: restore an earlier version here, or open it as an untitled copy."""
+        self._wait_autosave()
         dlg = HistoryDialog(self.project, self)
         if dlg.exec() != QDialog.Accepted or not dlg.choice:
             return
@@ -1190,21 +1230,44 @@ class MainWindow(QMainWindow):
         return True
 
     def _autosave(self):
-        """Save a changed project by itself: in place when it has a file, else as a recovery copy."""
-        if not self.a_autosave.isChecked() or not self.project.dirty:
+        """Save a changed project by itself, in the background: in place when it has a file, else as a recovery
+        copy."""
+        p = self.project
+        if not self.a_autosave.isChecked() or not p.dirty or self._autosave_job is not None:
+            return
+        if not p.path and not p.footage:
             return
         try:
-            if self.project.path:
-                self._backup(self.project.path)
-                self.project.save(self.project.path)
-                self._keep_version(min_interval=history.AUTOSAVE_EVERY)
-                self._update_title()
-                self.lbl_status.setText(f"Auto-saved {os.path.basename(self.project.path)} "
-                                        f"at {time.strftime('%H:%M')}")
-            elif self.project.footage:
-                autosave.write_recovery(self.project)
+            self._autosave_job = autosave.Job(p, self.autosaved.emit)
         except Exception as e:  # noqa: BLE001
             self.lbl_status.setText(f"Auto-save failed: {e}")
+            return
+        if p.path:
+            p.dirty = False          # an edit made while it is written counts as a new change
+
+    def _on_autosaved(self, job: autosave.Job):
+        if job.handled:              # (waited for: its signal arrives afterwards)
+            return
+        job.handled = True
+        if self._autosave_job is job:
+            self._autosave_job = None
+        if job.error is not None and job.path:
+            job.project.dirty = True
+        if job.project is not self.project:
+            return
+        if job.error is not None:
+            self.lbl_status.setText(f"Auto-save failed: {job.error}")
+        elif job.path:
+            self.lbl_status.setText(f"Auto-saved {os.path.basename(job.path)} at {time.strftime('%H:%M')}")
+        self._update_title()
+
+    def _wait_autosave(self):
+        """Let a running auto-save finish: before the project's files are written, read or removed, and before
+        asking whether there are unsaved changes."""
+        job = self._autosave_job
+        if job is not None:
+            job.wait()
+            self._on_autosaved(job)
 
     def _offer_recovery(self):
         """After a crash: offer the untitled project the last session was working on."""
@@ -3989,12 +4052,12 @@ class MainWindow(QMainWindow):
                      "<b>new moments</b>, and moments with dead silence are left out.",
                      lambda: self.grp_auto),
             TourStep("Swap moments",
-                     "<b>🎣 Hook</b> chooses the opening hook from the strongest moments of the whole video, "
+                     "Under <b>More</b>: <b>🎣 Choose the hook</b> (H) picks the opening hook from the strongest moments of the whole video, "
                      "as thumbnails (1 quick clip, or a teaser of up to 5): point at one to play it, tick them "
                      "in the order the hook should play them.<br>"
                      "<b>🔀 Other moment</b> (R) swaps the selected clip for the best moment close by in its "
                      "footage; the clip takes that moment's length. Press again for the next one; "
-                     "<b>↶ Undo</b> brings the previous back.",
+                     "<b>Undo</b> brings the previous back.",
                      lambda: self._moment_buttons()),
             TourStep("Preview",
                      "<b>Space</b> plays and pauses. Titles can be <b>dragged here</b> to place them.<br>"
@@ -4004,7 +4067,7 @@ class MainWindow(QMainWindow):
                      "<b>Double-click footage in Media</b> to play it here on its own (<b>Source</b>): mark the part "
                      "to use (<b>I</b> / <b>O</b>, or select its words under the picture) and <b>Insert</b> it; "
                      "<b>Timeline</b> shows the edit again.<br>"
-                     "<b>♪ updating</b> next to the time: the preview sound is being mixed again after a "
+                     "A yellow <b>♪…</b> next to the time: the preview sound is being mixed again after a "
                      "change (music just added is heard once it is ready).",
                      lambda: self.viewer.canvas),
             TourStep("The timeline",
@@ -4012,7 +4075,7 @@ class MainWindow(QMainWindow):
                      "images on top), the <b>main video track</b>, <b>sound effects</b> and <b>captions</b>.<br>"
                      "Drag footage or images from Media onto them. Drag a lane's bottom edge to make it taller.<br>"
                      "Drag clips to reorder, drag their edges to trim, <b>Alt-drag</b> to slide which moment "
-                     "a clip shows: in <b>⇋ Slip</b> mode the clip's transcript shows, click a sentence to slip "
+                     "a clip shows: in <b>Slip</b> mode the clip's transcript shows, click a sentence to slip "
                      "to it.<br>Icons on a clip say what it is and what is done to it: 🎣 hook, 🏞 scene opener, "
                      "👋 opening / closing, 🔍 dynamic zoom, 〰 stabilized, 🎙 voice cleaned up.",
                      lambda: self.timeline),
@@ -4020,7 +4083,7 @@ class MainWindow(QMainWindow):
                      "The lanes <b>V2, V3…</b> above the main track lay pictures <b>on top</b> of the edit: picture "
                      "in picture, a logo, B-roll, a second camera.<br>Drag footage or an image from <b>Media</b> "
                      "onto a layer, then drag it in the <b>viewer</b> to place it (mouse wheel resizes). The "
-                     "<b>🧩 Layer</b> tab sets size, crop, rotation, opacity and fades.<br>Filmed with two "
+                     "<b>Layer</b> tab sets size, crop, rotation, opacity and fades.<br>Filmed with two "
                      "cameras? <b>✨ Auto Edit → Multicam</b> syncs them by their sound and lays them out "
                      "(picture in picture, talking cam, stacked, side by side…).",
                      lambda: (tl, QRect(0, OV_Y, tl.width(), tl.ov_h))),
@@ -4031,14 +4094,14 @@ class MainWindow(QMainWindow):
                      "<b>titles</b> (animations, position).",
                      lambda: (tl, tl.rect().adjusted(0, 24, 0, 0))),
             TourStep("3. Refine",
-                     "Fine-tune here: <b>🎨 Clip</b> colour & reframe, <b>🧩 Layer</b> for clips on the video "
-                     "layers, <b>💬 Captions</b>, <b>🔤 Text</b> for animated titles, and <b>🔊 Sounds</b>. The <b>3. Refine</b> buttons in the toolbar jump "
+                     "Fine-tune here: <b>Clip</b> colour & reframe, <b>Layer</b> for clips on the video "
+                     "layers, <b>Captions</b>, <b>Text</b> for animated titles, and <b>Sounds</b>. The <b>3. Refine</b> buttons in the toolbar jump "
                      "to each tab.<br>Select <b>several clips</b> (Ctrl / Shift+click) and every change here "
                      "applies to all of them. <b>🙂 Zoom to face</b> under Reframe punches in on a reaction; "
                      "<b>Sharpness</b> and <b>Halation</b> sit below Vibrance.<br>"
-                     "In <b>🎨 Clip</b> (also for layer clips): <b>Dynamic zoom</b> (a slow zoom or pan, or in on "
+                     "In <b>Clip</b> (also for layer clips): <b>Dynamic zoom</b> (a slow zoom or pan, or in on "
                      "the face), <b>Stabilize</b> for shaky handheld shots and, under Audio, <b>Clean up the "
-                     "voice</b> (noise, wind). <b>🗒 Transcript</b> shows what is said in the edit: click to go "
+                     "voice</b> (noise, wind). <b>Transcript</b> shows what is said in the edit: click to go "
                      "there, drag to reorder the clips.",
                      lambda: self.d_right),
             TourStep("Frame",
@@ -4073,10 +4136,9 @@ class MainWindow(QMainWindow):
         self._tour.start(start)
 
     def _moment_buttons(self):
-        """The tour's target: the Hook / Other moment buttons above the timeline."""
+        """The tour's target: the More menu above the timeline, with Hook and Other moment."""
         tp = self.timeline
-        r = tp.btn_hook.geometry().united(tp.btn_alt.geometry())
-        return tp, r.adjusted(-4, -2, 4, 2)
+        return tp, tp.btn_more.geometry().adjusted(-4, -2, 4, 2)
 
     def _bins_edited(self, message: str):
         self.project.dirty = True
@@ -4955,7 +5017,7 @@ class MainWindow(QMainWindow):
         """Frozen copy so edits during a long export don't change what is rendered."""
         p = Project()
         p.settings = copy.deepcopy(self.project.settings)
-        p.footage = {fid: copy.deepcopy(f) for fid, f in self.project.footage.items()}
+        p.footage = {fid: Footage.from_dict(f.to_dict()) for fid, f in self.project.footage.items()}
         p.clips = [TimelineClip.from_dict(c.to_dict()) for c in self.project.clips]
         p.sounds = [SoundClip.from_dict(x.to_dict()) for x in self.project.sounds]
         p.texts = [TextClip.from_dict(x.to_dict()) for x in self.project.texts]
@@ -5140,7 +5202,7 @@ class MainWindow(QMainWindow):
             "Alt/Shift+drag (or Slip mode) to slide the moment inside the clip (its transcript shows:\n"
             "click a sentence to slip to it) ·\n"
             "Clip icons: 🎣 hook · 🏞 scene opener · 👋 opening / closing · 🔍 dynamic zoom · 〰 stabilized ·\n"
-            "🎙 voice cleaned up · ♪ updating beside the time: the preview sound is being remade ·\n"
+            "🎙 voice cleaned up · ♪… beside the time: the preview sound is being remade ·\n"
             "Ctrl+click adds a clip to the selection · Shift+click selects a range ·\n"
             "Speed: right-click a clip → Speed (slow / fast motion, 0.1× to 8×) or Speed ramp (Hero moment,\n"
             "Bullet time, Slow → fast…), or the Inspector's Speed group · Sound at this speed: synced\n"
@@ -5150,12 +5212,12 @@ class MainWindow(QMainWindow):
             "Video layers (V2, V3… above the main track): drag footage or images from Media onto a layer\n"
             "(or right-click footage → Add on a video layer) · drag the clip in the viewer to place it,\n"
             "mouse wheel over it to resize · on the timeline drag it to move (up / down: another layer),\n"
-            "its edges to trim · double-click it (or the 🧩 Layer tab) for size, crop, rotation, opacity,\n"
-            "fades, speed, volume · the 🎨 Color tab grades the selected layer clip like a main clip ·\n"
+            "its edges to trim · double-click it (or the Layer tab) for size, crop, rotation, opacity,\n"
+            "fades, speed, volume · the Color tab grades the selected layer clip like a main clip ·\n"
             "higher layers are in front · right-click an empty layer to add a layer\n"
             "Multicam: ✨ Auto Edit → Multicam syncs camera angles by sound; Tools → Multicam layout\n"
             "changes their layout later · camera angles are linked to their main clip: dragging an angle\n"
-            "slips the group, its edges trim it, R gives it another moment · Ctrl+L (🔗 Link) unlinks /\n"
+            "slips the group, its edges trim it, R gives it another moment · Ctrl+L (More → Link camera angles) unlinks /\n"
             "links them · layouts include Switching (one angle at a time, cut to the best angle)\n"
             "Lanes: drag a lane's bottom edge to make it taller · Shift+wheel scrolls the lanes up / down"))
 
@@ -5165,6 +5227,7 @@ class MainWindow(QMainWindow):
             return
         if self.viewer.is_fullscreen():
             self.viewer.toggle_fullscreen()
+        self._wait_autosave()
         autosave.clear_recovery()
         if self.d_right.isVisible():
             self.qs.setValue("refine_width", self.d_right.width())

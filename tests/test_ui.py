@@ -123,7 +123,7 @@ def test_toolbars_wrap_instead_of_hiding_buttons(qapp):
         tl = window.timeline
         buttons = [window.btn_import, window.btn_auto, window.btn_export, window.btn_help, window.cb_fit,
                    window.chk_proxy, tl.btn_undo, tl.btn_redo, tl.btn_move, tl.btn_slip, tl.btn_split,
-                   tl.btn_delete, tl.btn_fade, tl.btn_hook, tl.btn_alt, tl.zoom, tl.btn_fit]
+                   tl.btn_delete, tl.btn_fade, tl.btn_more, tl.zoom, tl.btn_fit]
         area = QRect(0, 0, window.width(), window.height())
         for b in buttons:
             box = QRect(b.mapTo(window, b.rect().topLeft()), b.size())
