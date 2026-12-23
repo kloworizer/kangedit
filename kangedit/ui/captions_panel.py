@@ -31,7 +31,7 @@ class CaptionsPanel(QWidget):
         super().__init__(parent)
         self.captions: list[Caption] = []
         b_gen = QPushButton("🎙 Generate captions")
-        b_gen.setObjectName("primary")
+        b_gen.setObjectName("strong")
         b_gen.setToolTip("Transcribe speech in the footage used on the timeline (runs offline, with the speech "
                          "model below)")
         b_gen.clicked.connect(self.generate.emit)

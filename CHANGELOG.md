@@ -6,11 +6,29 @@ and the Release workflow uses that section as the GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+- **Preview quality** (540p / 720p / 1080p, next to *Color* under the viewer, or *View → Preview quality*): a sharper
+  picture on a fast computer, remembered between sessions. Export is always in full quality.
+- **A start screen**: an empty project shows where to drop footage, with an Import button. Files can be dropped on
+  the viewer at any time.
+
 ### Changed
+- **Fits smaller screens**: the window goes down to 1280 pixels wide (1080p at 150 % scaling, small laptops), and on a
+  short screen the timeline gets the height its lanes need.
+- **A calmer timeline toolbar**: icon buttons on one row. *Choose the hook*, *Other moment*, *Link camera angles* and
+  *Lane heights* are in its **More** menu; their keys (H, R, Ctrl+L) are the same.
+- **One blue button**: only the next step (Import, Auto Edit, then Export) is solid blue; what is switched on has a
+  quieter colour.
+- The Clip tab shows its settings once a clip is selected.
 - **Editing long projects is much faster**: trimming and slipping no longer lag with long transcripts, edits and
   undo respond at once and use far less memory, and auto-save writes in the background instead of pausing the window.
 - Playback does less work per frame when the edit has video layers.
 - Project files are saved in a compact form (smaller, quicker to save). Earlier projects open as before.
+
+### Fixed
+- The 0.25× and 0.5× speed buttons are no longer cut off, a layer's name no longer covers its first clip's name, the
+  overlap warning is no longer cut off, and the timeline's hints are easier to read.
+- Lengths and speeds use the system's decimal sign, as the number boxes do (no more "0,50 s" next to "4.00 s").
 
 ## [0.7.4] - 2026-10-31
 

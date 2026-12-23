@@ -28,7 +28,7 @@ from ..analysis import Analysis
 from ..color import LOG_CHOICES, lut_profile, profile_label
 from ..config import VIDEO_EXTENSIONS, open_path, settings
 from ..models import Project
-from .theme import fmt_time
+from .theme import HINT, fmt_time
 from .timeline import FOOTAGE_MIME
 
 GRID_COLUMNS = 2                          # thumbnails per row; they grow with the bin's width
@@ -65,6 +65,20 @@ def _badge(pm: QPixmap, used: int) -> QPixmap:
     p.drawText(r, Qt.AlignCenter, text)
     p.end()
     return pm
+
+
+def dropped_media(mime: QMimeData) -> list[str]:
+    """The video and picture files among dropped files and folders."""
+    paths = []
+    exts = VIDEO_EXTENSIONS + images.IMAGE_EXTENSIONS
+    for url in mime.urls():
+        p = url.toLocalFile()
+        if os.path.isdir(p):
+            for root, _, files in os.walk(p):
+                paths += [os.path.join(root, f) for f in files if f.lower().endswith(exts)]
+        elif p.lower().endswith(exts):
+            paths.append(p)
+    return sorted(paths)
 
 
 def _mime(ids: list[str]) -> QMimeData:
@@ -173,7 +187,6 @@ class MediaBin(QWidget):
 
         b_import = QPushButton("＋ Import media")
         b_import.setToolTip("Add video files and images (JPG, PNG, GIF, BMP, WebP, TIFF)")
-        b_import.setObjectName("primary")
         b_import.clicked.connect(self.import_requested.emit)
         b_remove = QPushButton("Remove")
         b_remove.clicked.connect(lambda: self.action.emit("remove", self.selected_ids()))
@@ -201,7 +214,7 @@ class MediaBin(QWidget):
         self.cb_ratio.setToolTip("Show only pictures of this shape (as shown: a phone clip filmed upright is "
                                  "portrait)")
         for cb in (self.cb_bin, self.cb_kind, self.cb_ratio):
-            cb.setMinimumContentsLength(6)
+            cb.setMinimumContentsLength(7 if cb is self.cb_bin else 4)
             cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             cb.currentIndexChanged.connect(lambda _: self.refresh())
         filters = QHBoxLayout()
@@ -397,7 +410,7 @@ class MediaBin(QWidget):
                                   f.camera or "—", log, " · ".join(status), f.bin or "—"])
             it.setData(0, Qt.UserRole, f.id)
             it.setTextAlignment(1, Qt.AlignCenter)
-            it.setForeground(1, QBrush(QColor(USED_COLOR if used else "#5d6068")))
+            it.setForeground(1, QBrush(QColor(USED_COLOR if used else HINT)))
             it.setToolTip(1, in_edit)
             it.setToolTip(0, f"{f.path}\n{f.codec} {f.pix_fmt} · {f.color_space or 'untagged'} "
                              f"{f.color_transfer or ''}\n{in_edit}")
@@ -572,14 +585,6 @@ class MediaBin(QWidget):
             e.acceptProposedAction()
 
     def dropEvent(self, e):
-        paths = []
-        for url in e.mimeData().urls():
-            p = url.toLocalFile()
-            exts = VIDEO_EXTENSIONS + images.IMAGE_EXTENSIONS
-            if os.path.isdir(p):
-                for root, _, files in os.walk(p):
-                    paths += [os.path.join(root, f) for f in files if f.lower().endswith(exts)]
-            elif p.lower().endswith(exts):
-                paths.append(p)
+        paths = dropped_media(e.mimeData())
         if paths:
-            self.files_dropped.emit(sorted(paths))
+            self.files_dropped.emit(paths)
