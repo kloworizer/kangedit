@@ -127,6 +127,7 @@ class MainWindow(QMainWindow):
     audio_failed = Signal(int, str)        # the preview sound couldn't be made: the reason
     update_checked = Signal(object, str, bool)   # updater.Release or None, error, asked by the user
     analysis_ready = Signal(str, object)   # footage id, Analysis (from worker threads)
+    autosaved = Signal(object)             # autosave.Job that has ended (from its thread)
     refine_status = Signal(str)            # the full analysis running in the background (from its thread)
 
     def __init__(self):
@@ -241,6 +242,7 @@ class MainWindow(QMainWindow):
         self._audio_timer = QTimer(self, singleShot=True, interval=700)
         self._audio_timer.timeout.connect(self._render_audio)
         QTimer.singleShot(800, self._offer_legacy_cache)
+        self._autosave_job: Optional[autosave.Job] = None
         self._autosave_timer = QTimer(self, interval=autosave.AUTOSAVE_SECONDS * 1000)
         self._autosave_timer.timeout.connect(self._autosave)
         self._autosave_timer.start()
@@ -753,6 +755,7 @@ class MainWindow(QMainWindow):
         self.update_checked.connect(self._on_update_checked)
         self.analysis_ready.connect(self._on_analysis_ready)
         self.refine_status.connect(self._on_refine_status)
+        self.autosaved.connect(self._on_autosaved)
 
     # ================================================================== project state
     def _sync_project_controls(self):
@@ -997,6 +1000,7 @@ class MainWindow(QMainWindow):
 
     def set_project(self, project: Project):
         self.tasks.cancel_all()
+        self._wait_autosave()
         autosave.clear_recovery()      # the previous project was saved or discarded
         self.project = project
         self.analyses = {}
@@ -1027,6 +1031,7 @@ class MainWindow(QMainWindow):
 
     # ================================================================== file ops
     def _confirm_discard(self) -> bool:
+        self._wait_autosave()
         if not self.project.dirty:
             return True
         r = QMessageBox.question(self, APP_NAME, "Save changes to the current project?",
@@ -1118,6 +1123,7 @@ class MainWindow(QMainWindow):
                 return False
             if not path.endswith(Project.FILE_EXT):
                 path += Project.FILE_EXT
+        self._wait_autosave()
         try:
             self._backup(path, min_interval=60.0)
             self.project.save(path)
@@ -1140,6 +1146,7 @@ class MainWindow(QMainWindow):
 
     def _keep_version(self, label: str = "", min_interval: float = 0.0):
         """Add the project as it is now to its version history (a failure never stops the work)."""
+        self._wait_autosave()           # (it writes a version too)
         try:
             history.record(self.project, label, min_interval)
         except (OSError, ValueError) as e:
@@ -1147,6 +1154,7 @@ class MainWindow(QMainWindow):
 
     def version_history(self):
         """File → Version history: restore an earlier version here, or open it as an untitled copy."""
+        self._wait_autosave()
         dlg = HistoryDialog(self.project, self)
         if dlg.exec() != QDialog.Accepted or not dlg.choice:
             return
@@ -1190,21 +1198,44 @@ class MainWindow(QMainWindow):
         return True
 
     def _autosave(self):
-        """Save a changed project by itself: in place when it has a file, else as a recovery copy."""
-        if not self.a_autosave.isChecked() or not self.project.dirty:
+        """Save a changed project by itself, in the background: in place when it has a file, else as a recovery
+        copy."""
+        p = self.project
+        if not self.a_autosave.isChecked() or not p.dirty or self._autosave_job is not None:
+            return
+        if not p.path and not p.footage:
             return
         try:
-            if self.project.path:
-                self._backup(self.project.path)
-                self.project.save(self.project.path)
-                self._keep_version(min_interval=history.AUTOSAVE_EVERY)
-                self._update_title()
-                self.lbl_status.setText(f"Auto-saved {os.path.basename(self.project.path)} "
-                                        f"at {time.strftime('%H:%M')}")
-            elif self.project.footage:
-                autosave.write_recovery(self.project)
+            self._autosave_job = autosave.Job(p, self.autosaved.emit)
         except Exception as e:  # noqa: BLE001
             self.lbl_status.setText(f"Auto-save failed: {e}")
+            return
+        if p.path:
+            p.dirty = False          # an edit made while it is written counts as a new change
+
+    def _on_autosaved(self, job: autosave.Job):
+        if job.handled:              # (waited for: its signal arrives afterwards)
+            return
+        job.handled = True
+        if self._autosave_job is job:
+            self._autosave_job = None
+        if job.error is not None and job.path:
+            job.project.dirty = True
+        if job.project is not self.project:
+            return
+        if job.error is not None:
+            self.lbl_status.setText(f"Auto-save failed: {job.error}")
+        elif job.path:
+            self.lbl_status.setText(f"Auto-saved {os.path.basename(job.path)} at {time.strftime('%H:%M')}")
+        self._update_title()
+
+    def _wait_autosave(self):
+        """Let a running auto-save finish: before the project's files are written, read or removed, and before
+        asking whether there are unsaved changes."""
+        job = self._autosave_job
+        if job is not None:
+            job.wait()
+            self._on_autosaved(job)
 
     def _offer_recovery(self):
         """After a crash: offer the untitled project the last session was working on."""
@@ -4955,7 +4986,7 @@ class MainWindow(QMainWindow):
         """Frozen copy so edits during a long export don't change what is rendered."""
         p = Project()
         p.settings = copy.deepcopy(self.project.settings)
-        p.footage = {fid: copy.deepcopy(f) for fid, f in self.project.footage.items()}
+        p.footage = {fid: Footage.from_dict(f.to_dict()) for fid, f in self.project.footage.items()}
         p.clips = [TimelineClip.from_dict(c.to_dict()) for c in self.project.clips]
         p.sounds = [SoundClip.from_dict(x.to_dict()) for x in self.project.sounds]
         p.texts = [TextClip.from_dict(x.to_dict()) for x in self.project.texts]
@@ -5165,6 +5196,7 @@ class MainWindow(QMainWindow):
             return
         if self.viewer.is_fullscreen():
             self.viewer.toggle_fullscreen()
+        self._wait_autosave()
         autosave.clear_recovery()
         if self.d_right.isVisible():
             self.qs.setValue("refine_width", self.d_right.width())

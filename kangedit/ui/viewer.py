@@ -778,7 +778,7 @@ class Viewer(QWidget):
         self.player.pause()
         self._play_shots = self._shots()
         self._play_overlays = self._overlay_shots()
-        self.engine.start_playback(self._play_shots, self._look(), self._play_t0, None,
+        self.engine.start_playback(self._play_shots, self._look(self._play_overlays), self._play_t0, None,
                                    self.project.settings.fps)
 
     def _tick(self):
@@ -832,13 +832,16 @@ class Viewer(QWidget):
         k = self.PREVIEW_SHORT / min(tw, th)
         return max(2, int(tw * k) // 2 * 2), max(2, int(th * k) // 2 * 2)
 
-    def _look(self) -> Look:
+    def _look(self, overlays: Optional[tuple] = None) -> Look:
+        """overlays: the overlay layers when the caller has them already (() when it doesn't need them), as
+        copying them takes a while."""
         s = self.project.settings
         tw, th = self.preview_size()
         color = self.adjust_mode == "on" or (self.adjust_mode == "playback" and not self.playing)
         end = self.project.duration
         fi, fo = s.fades(end)
-        return Look(s.use_proxies, s.fit_mode, tw, th, self.PREVIEW_SHORT, color, fi, fo, end, self._overlay_shots())
+        return Look(s.use_proxies, s.fit_mode, tw, th, self.PREVIEW_SHORT, color, fi, fo, end,
+                    self._overlay_shots() if overlays is None else overlays)
 
     def _overlay_shots(self) -> tuple:
         """The overlay layers (private copies), bottom layer first."""
@@ -950,7 +953,7 @@ class Viewer(QWidget):
         self.canvas.texts = self.project.texts
         self.canvas.text_t = t if self._override is None else -1.0
         self.canvas.overlay_boxes = self.overlay_boxes(t) if self._override is None else []
-        self.canvas.overlay_gain = self._look().fade_gain(t)
+        self.canvas.overlay_gain = self._look(()).fade_gain(t)
         st = self.project.settings.captions
         if self._override is None and st.enabled and self.mode == "timeline":
             for c in self.captions:

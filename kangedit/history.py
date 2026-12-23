@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Optional
 
 from .config import app_data_dir
-from .models import Project
+from .models import Project, encode_project
 
 MAX_VERSIONS = 50          # versions kept per project
 MAX_AGE_DAYS = 30          # older versions are dropped...
@@ -45,12 +45,9 @@ def history_dir(project_path: str) -> Path:
     return history_root() / f"{stem}-{hashlib.sha1(full.encode('utf-8')).hexdigest()[:8]}"
 
 
-def _content(project: Project) -> tuple[str, str]:
-    """The project as saved JSON, and a hash of it (key order fixed, so equal projects hash alike)."""
-    data = project.to_dict()
-    text = json.dumps(data, indent=1)
-    digest = hashlib.sha1(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()
-    return text, digest
+def _digest(data: dict) -> str:
+    """A hash of a project's to_dict() (key order fixed, so equal projects hash alike)."""
+    return hashlib.sha1(encode_project(data, sort_keys=True, separators=(", ", ": ")).encode("utf-8")).hexdigest()
 
 
 def _read_index(d: Path) -> list[dict]:
@@ -99,16 +96,22 @@ def record(project: Project, label: str = "", min_interval: float = 0.0,
     min_interval is set and the newest version is younger than that. Returns the new index entry."""
     if not project.path:
         return None
+    return record_data(project.path, project.to_dict(), len(project.clips), project.duration, label, min_interval, now)
+
+
+def record_data(path: str, data: dict, clips: int, duration: float, label: str = "", min_interval: float = 0.0,
+                now: Optional[float] = None) -> Optional[dict]:
+    """`record` for a project's to_dict() taken earlier (the auto-save writes it from another thread)."""
     now = time.time() if now is None else now
-    text, digest = _content(project)
-    d = history_dir(project.path)
-    entries = versions(project.path)
+    d = history_dir(path)
+    entries = versions(path)
+    if min_interval and not label and entries and now - entries[0].get("time", 0.0) < min_interval:
+        return None
+    digest = _digest(data)
     if entries and entries[0].get("hash") == digest:
         if label and not entries[0].get("label"):
             entries[0]["label"] = label
-            _write_index(d, project.path, entries)
-        return None
-    if min_interval and not label and entries and now - entries[0].get("time", 0.0) < min_interval:
+            _write_index(d, path, entries)
         return None
     d.mkdir(parents=True, exist_ok=True)
     stamp = datetime.fromtimestamp(now).strftime("%Y-%m-%d %H-%M-%S")
@@ -116,8 +119,8 @@ def record(project: Project, label: str = "", min_interval: float = 0.0,
     while (d / name).exists():                     # two versions in the same second
         k += 1
         name = f"{stamp} ({k}){Project.FILE_EXT}"
-    (d / name).write_text(text, encoding="utf-8")
-    entry = {"file": name, "time": now, "clips": len(project.clips), "duration": round(project.duration, 3),
+    (d / name).write_text(encode_project(data), encoding="utf-8")
+    entry = {"file": name, "time": now, "clips": clips, "duration": round(duration, 3),
              "label": label, "hash": digest}
     entries.insert(0, entry)
     for old in to_prune(entries, now):
@@ -126,7 +129,7 @@ def record(project: Project, label: str = "", min_interval: float = 0.0,
             (d / old["file"]).unlink()
         except OSError:
             pass
-    _write_index(d, project.path, entries)
+    _write_index(d, path, entries)
     return entry
 
 

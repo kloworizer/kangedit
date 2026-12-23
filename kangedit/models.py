@@ -6,7 +6,7 @@ import copy
 import json
 import os
 import uuid
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field, replace
 from typing import Optional
 
 import numpy as np
@@ -19,6 +19,32 @@ LOOP_CROSSFADE = 2.0   # seconds of crossfade between the repeats of a looping s
 
 def new_id() -> str:
     return uuid.uuid4().hex[:10]
+
+
+def copy_words(words: Optional[list]) -> Optional[list]:
+    """A private copy of a transcript (flat word entries: many times faster than copy.deepcopy or asdict, which
+    matters with tens of thousands of words)."""
+    return None if words is None else [dict(w) for w in words]
+
+
+def encode_project(data: dict, sort_keys: bool = False, separators: tuple = (",", ":")) -> str:
+    """json.dumps of a project's to_dict(), made one list entry at a time: a single call would hold every other
+    thread (the UI, when saving in the background) until the whole project is encoded."""
+    def dumps(x) -> str:
+        return json.dumps(x, sort_keys=sort_keys, separators=separators)
+
+    comma, colon = separators
+    return "{" + comma.join(
+        dumps(k) + colon + ("[" + comma.join(dumps(x) for x in v) + "]" if isinstance(v, list) else dumps(v))
+        for k, v in (sorted(data.items()) if sort_keys else data.items())) + "}"
+
+
+def write_project(path: str, data: dict) -> None:
+    """Write a project's to_dict() to `path`, replacing the file only once all of it is written."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(encode_project(data))
+    os.replace(tmp, path)
 
 
 @dataclass
@@ -70,7 +96,9 @@ class Footage:
         return bool(self.proxy_path) and os.path.exists(self.proxy_path)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        d = asdict(replace(self, transcript=None))
+        d["transcript"] = copy_words(self.transcript)
+        return d
 
     @staticmethod
     def from_dict(d: dict) -> "Footage":
@@ -473,6 +501,7 @@ class Project:
         self.dirty = False
         self._undo: list[dict] = []
         self._redo: list[dict] = []
+        self._kept: dict[str, Optional[list]] = {}   # transcripts as last kept for undo (see _keep_words)
 
     # ------------------------------------------------------------------ timeline helpers
     @property
@@ -550,6 +579,20 @@ class Project:
         return bad
 
     # ------------------------------------------------------------------ undo
+    def _keep_words(self, fid: str, words: Optional[list]) -> Optional[list]:
+        """A copy of a transcript for an undo step. Steps between which it didn't change share one copy: most
+        edits don't touch the words, and copying them all each time is slow and takes a lot of memory. The
+        shared copies are never the project's own list, which is changed in place (see _own_words)."""
+        kept = self._kept.get(fid)
+        if kept is None or kept != words:
+            kept = self._kept[fid] = copy_words(words)
+        return kept
+
+    def _own_words(self, fid: str, now: Optional[list], kept: Optional[list]) -> Optional[list]:
+        """The transcript to go back to an undo step: `now` when it is the same, else a copy of the step's."""
+        self._kept[fid] = kept
+        return now if now == kept else copy_words(kept)
+
     def _snapshot(self) -> dict:
         return {
             "clips": [c.to_dict() for c in self.clips],
@@ -561,9 +604,9 @@ class Project:
             "facecam": copy.deepcopy(self.settings.facecam),
             "bins": list(self.settings.bins),
             "footage": {fid: {"log_profile": f.log_profile, "tonemap": f.tonemap, "bin": f.bin,
-                              "transcript": copy.deepcopy(f.transcript)}
+                              "transcript": self._keep_words(fid, f.transcript)}
                         for fid, f in self.footage.items()},
-            "voices": {fid: copy.deepcopy(f.transcript) for fid, f in self.voices.items()},
+            "voices": {fid: self._keep_words(fid, f.transcript) for fid, f in self.voices.items()},
             # the caption look (templates, speakers), not whether captions are shown
             "captions": {k: copy.deepcopy(v) for k, v in asdict(self.settings.captions).items() if k != "enabled"},
         }
@@ -586,10 +629,11 @@ class Project:
                 f.log_profile = d["log_profile"]
                 f.tonemap = d["tonemap"]
                 f.bin = d.get("bin", f.bin)
-                f.transcript = d["transcript"]
+                f.transcript = self._own_words(fid, f.transcript, d["transcript"])
         for fid, words in snap.get("voices", {}).items():
             if fid in self.voices:
-                self.voices[fid].transcript = words
+                v = self.voices[fid]
+                v.transcript = self._own_words(fid, v.transcript, words)
         for k, v in snap.get("captions", {}).items():
             if k in CaptionStyle.__dataclass_fields__:
                 setattr(self.settings.captions, k, copy.deepcopy(v))
@@ -658,10 +702,7 @@ class Project:
         }
 
     def save(self, path: str) -> None:
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(self.to_dict(), fh, indent=1)
-        os.replace(tmp, path)
+        write_project(path, self.to_dict())
         self.path = path
         self.dirty = False
 

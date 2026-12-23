@@ -6,6 +6,12 @@ and the Release workflow uses that section as the GitHub release notes.
 
 ## [Unreleased]
 
+### Changed
+- **Editing long projects is much faster**: trimming and slipping no longer lag with long transcripts, edits and
+  undo respond at once and use far less memory, and auto-save writes in the background instead of pausing the window.
+- Playback does less work per frame when the edit has video layers.
+- Project files are saved in a compact form (smaller, quicker to save). Earlier projects open as before.
+
 ## [0.7.4] - 2026-10-31
 
 ### Added
