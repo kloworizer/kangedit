@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import threading
+from bisect import bisect_left
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Optional
@@ -600,11 +601,31 @@ def caption_color(style: CaptionStyle, cap: Caption) -> str:
     return style.color
 
 
+class _WordFinder:
+    """Which words of a transcript have their middle in a stretch of source time, without going through all of
+    them for every clip. Made for one use (transcripts change): the times are read once per transcript."""
+
+    def __init__(self):
+        self._mids: dict[int, tuple[list, list[float], bool]] = {}
+
+    def between(self, words: list[dict], a: float, b: float) -> list[int]:
+        """Indices of the words whose middle is in a..b (b not included), in transcript order."""
+        hit = self._mids.get(id(words))
+        if hit is None:
+            mids = [(w["s"] + w["e"]) / 2 for w in words]
+            hit = self._mids[id(words)] = (words, mids, all(x <= y for x, y in zip(mids, mids[1:])))
+        _, mids, in_order = hit
+        if in_order:
+            return list(range(bisect_left(mids, a), bisect_left(mids, b)))
+        return [k for k, m in enumerate(mids) if a <= m < b]      # (overlapping words out of time order)
+
+
 def build_captions(project: Project, style: Optional[CaptionStyle] = None, aspect: Optional[str] = None) -> list[Caption]:
     style = style or project.settings.captions
     lay = project_layout(project, aspect, style)
     max_chars_total = lay.max_chars * max(1, lay.max_lines)
     out: list[Caption] = []
+    finder = _WordFinder()
     t0 = 0.0
     for clip in project.clips:
         f = project.footage.get(clip.footage_id)
@@ -614,10 +635,8 @@ def build_captions(project: Project, style: Optional[CaptionStyle] = None, aspec
         if words:
             cur: Optional[Caption] = None
             last_end = None
-            for idx, w in enumerate(words):
-                mid = (w["s"] + w["e"]) / 2
-                if mid < clip.src_in or mid >= heard_end:
-                    continue
+            for idx in finder.between(words, clip.src_in, heard_end):
+                w = words[idx]
                 ts = t0 + clip.sound_time_at(max(w["s"], clip.src_in))
                 te = t0 + clip.sound_time_at(min(w["e"], heard_end))
                 text = w["w"]

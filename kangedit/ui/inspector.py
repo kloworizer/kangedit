@@ -15,6 +15,7 @@ from ..edits import TRANSITIONS
 from ..models import OverlayClip, Project, TimelineClip
 from ..speed import MAX_SPEED, MIN_SPEED, RAMPS, SOUND_MODES, sound_mode
 from ..speed import clamp as clamp_speed
+from .theme import HINT, num
 
 
 class ParamSlider(QWidget):
@@ -36,7 +37,7 @@ class ParamSlider(QWidget):
         self.spin.setFixedWidth(82)
         self.btn_reset = QToolButton()
         self.btn_reset.setText("↺")
-        self.btn_reset.setToolTip(f"Reset to {default:g}{suffix}")
+        self.btn_reset.setToolTip("Reset to " + num(f"{default:g}{suffix}"))
         self.btn_reset.setAutoRaise(True)
         self.btn_reset.setObjectName("reset")    # no padding: the arrow fits the narrow button
         self.btn_reset.setFixedWidth(22)
@@ -171,6 +172,12 @@ class Inspector(QScrollArea):
         self.lbl_title.setStyleSheet("font-weight: 600; font-size: 13px;")
         self.lbl_title.setWordWrap(True)
         lay.addWidget(self.lbl_title)
+        self.lbl_hint = QLabel("Click a clip on the main track or on a video layer to change its speed, colour, "
+                               "framing, zoom, stabilization and sound.\n\nSelect several (Ctrl / Shift+click) to "
+                               "change them together.")
+        self.lbl_hint.setWordWrap(True)
+        self.lbl_hint.setStyleSheet(f"color: {HINT};")
+        lay.addWidget(self.lbl_hint)
         # A clip on a video layer: its position, size and opacity are in the Layer tab.
         self.b_layer = QPushButton("🧩 Position, size && opacity on the layer…")
         self.b_layer.clicked.connect(lambda: self.request.emit("layer_tab"))
@@ -198,9 +205,11 @@ class Inspector(QScrollArea):
         row = QHBoxLayout()
         row.setSpacing(3)
         for v in (0.25, 0.5, 1.0, 2.0, 4.0):
-            b = QPushButton(f"{v:g}×")
-            b.setToolTip("Normal speed" if v == 1 else (f"{v:g}× slow motion" if v < 1 else f"{v:g}× fast motion"))
-            b.setFixedWidth(46)
+            text = num(f"{v:g}×")
+            b = QPushButton(text)
+            b.setToolTip("Normal speed" if v == 1 else f"{text} {'slow' if v < 1 else 'fast'} motion")
+            b.setStyleSheet("padding: 5px 4px;")
+            b.setFixedWidth(max(46, b.fontMetrics().horizontalAdvance(num("0.25×")) + 14))   # the longest, in full
             b.clicked.connect(lambda _=False, v=v: self.sp_speed.set_value(v, emit=True))
             row.addWidget(b)
         row.addStretch(1)
@@ -291,7 +300,7 @@ class Inspector(QScrollArea):
         v = QVBoxLayout(g)
         btns = QGridLayout()
         b_auto = QPushButton("✨ Auto")
-        b_auto.setObjectName("primary")
+        b_auto.setObjectName("strong")
         b_auto.setToolTip("Analyze this clip and set exposure, white balance and contrast automatically")
         b_auto.clicked.connect(lambda: self.request.emit("auto_color"))
         b_auto_all = QPushButton("✨ Auto all clips")
@@ -474,6 +483,7 @@ class Inspector(QScrollArea):
         f.addRow(b_auto)
         lay.addWidget(g)
         lay.addStretch(1)
+        self.groups = body.findChildren(QGroupBox, options=Qt.FindDirectChildrenOnly)
         self.reload_luts()
 
     def reload_luts(self):
@@ -481,6 +491,16 @@ class Inspector(QScrollArea):
         fill_lut_combo(self.cb_log, LOG_CHOICES, lut_profile)
         fill_lut_combo(self.cb_look, [("", "None")])
         self.set_clip(self.clip)
+
+    def natural_width(self) -> int:
+        """The width the settings need, also while they are hidden because no clip is selected."""
+        hidden = [g for g in self.groups if g.isHidden()]
+        for g in hidden:
+            g.show()
+        width = self.widget().minimumSizeHint().width()
+        for g in hidden:
+            g.hide()
+        return width
 
     def set_project(self, project: Project):
         self.project = project
@@ -505,13 +525,19 @@ class Inspector(QScrollArea):
         self.others = [c for c in self.project.clips if c.id in sel and c is not clip] if clip and clip.id in sel else []
         lsel = set(self.layer_selection()) if clip is not None else set()
         self.layer_others = [o for o in self.project.overlays if o.id in lsel and o is not clip]
+        # Nothing selected: a hint, not a column of settings that do nothing. (The last four groups depend on the
+        # clip, below and in _show_motion.)
+        self.lbl_hint.setVisible(clip is None)
+        for g in self.groups:
+            if clip is None or g not in (self.grp_edit, self.grp_reframe, self.grp_view, self.grp_face):
+                g.setVisible(clip is not None)
         self.widget().setEnabled(clip is not None)
         self.b_layer.setVisible(layer)
-        self.grp_edit.setVisible(not layer)          # transitions and J / L cuts: between main-track clips
-        self.grp_reframe.setVisible(not layer)       # a layer clip is placed and sized in the Layer tab
+        self.grp_edit.setVisible(clip is not None and not layer)     # transitions and J / L cuts: between main-track clips
+        self.grp_reframe.setVisible(clip is not None and not layer)  # a layer clip is placed and sized in the Layer tab
         self.grp_view.setVisible(clip is not None and spherical.is_360(self.project.footage.get(clip.footage_id)))
         if clip is None:
-            self.lbl_title.setText("Select a clip on the timeline (main track or a video layer)")
+            self.lbl_title.setText("No clip selected")
             return
         f = self.project.footage[clip.footage_id]
         score = f"  ·  score {clip.score * 100:.0f}" if getattr(clip, "score", None) is not None else ""
@@ -549,7 +575,7 @@ class Inspector(QScrollArea):
                   self.sp_split):
             w.blockSignals(False)
         self._show_camera(f)
-        self.lbl_dur.setText(f"{clip.duration:.2f} s")
+        self.lbl_dur.setText(num(f"{clip.duration:.2f} s"))
         for key, ps in self.params.items():
             ps.set_value(getattr(clip.grade, key))
         if not layer:
@@ -736,7 +762,7 @@ class Inspector(QScrollArea):
             c.src_in = min(max(0.0, v), c.src_out - 0.25)
         else:
             c.src_out = max(min(f.duration, v), c.src_in + 0.25)
-        self.lbl_dur.setText(f"{c.duration:.2f} s")
+        self.lbl_dur.setText(num(f"{c.duration:.2f} s"))
         self.changed.emit("trim")
 
     def _set_speed(self, v: float):
@@ -746,7 +772,7 @@ class Inspector(QScrollArea):
         for c in self.graded:
             if not self.project.footage[c.footage_id].is_image:
                 c.speed = clamp_speed(v)
-        self.lbl_dur.setText(f"{self.clip.duration:.2f} s")
+        self.lbl_dur.setText(num(f"{self.clip.duration:.2f} s"))
         self.changed.emit("trim")
 
     def _set_ramp(self):
@@ -756,7 +782,7 @@ class Inspector(QScrollArea):
         for c in self.graded:
             if not self.project.footage[c.footage_id].is_image:
                 c.ramp = self.cb_ramp.currentData() or ""
-        self.lbl_dur.setText(f"{self.clip.duration:.2f} s")
+        self.lbl_dur.setText(num(f"{self.clip.duration:.2f} s"))
         self.changed.emit("trim")
 
     def _set_sound(self):

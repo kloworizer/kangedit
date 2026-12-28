@@ -24,7 +24,8 @@ from ..speed import label as speed_label
 from ..titles import ANIM_IN, ANIM_OUT, TEXT_PRESETS
 from .flow import FlowBar
 from .slip_transcript import SlipTranscript
-from .theme import CLIP_COLORS, fmt_time
+from .icons import tool_icon
+from .theme import CLIP_COLORS, HINT, fmt_time, num
 
 RULER = 24
 TEXT_Y = RULER + 4                 # text / title track: two rows so overlapping titles stay visible
@@ -385,7 +386,7 @@ class TimelineView(QWidget):
         self._paint_texts(p)
 
         if not self.project.clips:
-            p.setPen(QColor("#5d6068"))
+            p.setPen(QColor(HINT))
             p.drawText(QRectF(0, self.track_y, self.width(), self.track_h), Qt.AlignCenter,
                        "Timeline is empty — use Auto Edit, or right-click footage → Append")
         for c, r, t in self._clip_rects():
@@ -443,7 +444,7 @@ class TimelineView(QWidget):
         if rect is None or c is None:
             return
         diff = c.duration - d["dur0"]
-        text = f"{c.duration:.2f} s" + (f"  {diff:+.2f}" if abs(diff) >= 0.005 else "")
+        text = num(f"{c.duration:.2f} s" + (f"  {diff:+.2f}" if abs(diff) >= 0.005 else ""))
         f = p.font()
         f.setBold(True)
         p.setFont(f)
@@ -542,7 +543,7 @@ class TimelineView(QWidget):
             p.drawLine(QPointF(x, RULER - (10 if is_major else 4)), QPointF(x, RULER))
             if is_major:
                 p.setPen(QColor("#9aa0ab"))
-                label = fmt_time(t, frames=False) if major >= 1 else f"{t:.2f}s"
+                label = fmt_time(t, frames=False) if major >= 1 else num(f"{t:.2f}s")
                 p.drawText(QPointF(x + 3, 11), label)
             k += 1
 
@@ -607,9 +608,9 @@ class TimelineView(QWidget):
             p.setFont(fnt)
             p.setPen(QColor("white"))
             icons = "".join(icon for icon, _ in clip_marks(c))
-            label = f"{icons + ' ' if icons else ''}{f.name}  {c.duration:.1f}s"
+            label = f"{icons + ' ' if icons else ''}{f.name}  {num(f'{c.duration:.1f}')}s"
             if speed_label(c.speed, c.ramp):
-                label += f"  ⏱{speed_label(c.speed, c.ramp)}"
+                label += f"  ⏱{num(speed_label(c.speed, c.ramp))}"
             if abs(c.rotation) > 0.05:
                 label += f"  ⟳{c.rotation:g}°"
             if c.score is not None:
@@ -649,7 +650,7 @@ class TimelineView(QWidget):
             f.setPixelSize(10)
             p.setFont(f)
             p.drawText(r.adjusted(4, 2, -2, 0), Qt.AlignTop | Qt.AlignLeft,
-                       p.fontMetrics().elidedText(f"Black {c.duration:.2f}s", Qt.ElideRight, int(r.width() - 6)))
+                       p.fontMetrics().elidedText(num(f"Black {c.duration:.2f}s"), Qt.ElideRight, int(r.width() - 6)))
         p.restore()
 
     def _snap(self, t: float) -> float:
@@ -735,7 +736,7 @@ class TimelineView(QWidget):
             top = self._layer_top(k)
             p.fillRect(QRectF(0, top, self.width(), self.ov_row - 1), QColor("#1b1d21" if k % 2 == 0 else "#191b1f"))
         if not self.project.overlays:
-            p.setPen(QColor("#4d5058"))
+            p.setPen(QColor(HINT))
             p.drawText(QRectF(30, self._layer_top(0), self.width() - 38, self.ov_row), Qt.AlignVCenter | Qt.AlignLeft,
                        "Video layers — drag footage or images here for picture-in-picture, logos and B-roll on top "
                        "(several cameras: ✨ Auto Edit → Multicam)")
@@ -765,13 +766,14 @@ class TimelineView(QWidget):
                 p.setPen(QColor("white"))
                 link = ("🔗 " if c.linked else "⛓ unlinked · ") if c.link else ""
                 icons = "".join(icon for icon, _ in clip_marks(c))
-                label = f"{link}{icons + ' ' if icons else ''}{'🖼 ' if ft.is_image else ''}{ft.name}  {c.duration:.1f}s"
+                label = f"{link}{icons + ' ' if icons else ''}{'🖼 ' if ft.is_image else ''}{ft.name}  {num(f'{c.duration:.1f}')}s"
                 if speed_label(c.speed, c.ramp):
-                    label += f"  ⏱{speed_label(c.speed, c.ramp)}"
+                    label += f"  ⏱{num(speed_label(c.speed, c.ramp))}"
                 if c.opacity < 0.999:
                     label += f"  {c.opacity * 100:.0f}%"
-                p.drawText(QRectF(r.left() + 4, r.top(), r.width() - 8, head), Qt.AlignVCenter | Qt.AlignLeft,
-                           p.fontMetrics().elidedText(label, Qt.ElideRight, int(r.width() - 8)))
+                x0 = max(r.left() + 4, 30.0)       # clear of the layer's name on the left edge
+                p.drawText(QRectF(x0, r.top(), r.right() - 4 - x0, head), Qt.AlignVCenter | Qt.AlignLeft,
+                           p.fontMetrics().elidedText(label, Qt.ElideRight, int(r.right() - 4 - x0)))
             p.restore()
             if c.id in self._ov_selection and c.id != self.selected_overlay:
                 p.setPen(QPen(QColor(255, 255, 255, 170), 2))
@@ -983,7 +985,7 @@ class TimelineView(QWidget):
         f.setPixelSize(10)
         p.setFont(f)
         if not self.project.sounds:
-            p.setPen(QColor("#4d5058"))
+            p.setPen(QColor(HINT))
             p.drawText(QRectF(8, self.sfx_y, self.width() - 16, self.sfx_h), Qt.AlignVCenter | Qt.AlignLeft,
                        "Sound effects — drop audio files here, or add them from the Sounds tab")
             return
@@ -1074,7 +1076,7 @@ class TimelineView(QWidget):
         f.setPixelSize(10)
         p.setFont(f)
         if not self.project.texts:
-            p.setPen(QColor("#4d5058"))
+            p.setPen(QColor(HINT))
             p.drawText(QRectF(8, TEXT_Y, self.width() - 16, TEXT_H), Qt.AlignVCenter | Qt.AlignLeft,
                        "Titles & text — right-click here to add one, or use the Text tab")
             return
@@ -1535,7 +1537,7 @@ class TimelineView(QWidget):
                          f" · camera angle {oc.angle}, linked to the main clip") if linked else "")
                 marks = marks_text(oc)
                 self.setToolTip(f"{f.name if f else ''} on layer V{oc.track + 2}{what}\n"
-                                f"{oc.start:.2f}s, {oc.duration:.2f}s long\n" + (marks + "\n" if marks else "")
+                                + num(f"{oc.start:.2f}s, {oc.duration:.2f}s long\n") + (marks + "\n" if marks else "")
                                 + ("Drag: slip every angle together · Edges: trim every angle · R: other moment\n"
                                    if linked else "Drag: move (also up / down to another layer) · Edges: trim\n")
                                 + "In the viewer: drag to place it, wheel to resize\n"
@@ -1544,13 +1546,14 @@ class TimelineView(QWidget):
             tx, tpart = self._text_hit(pos)
             if tx is not None:
                 self.setCursor(Qt.SizeHorCursor if tpart in ("t_trim_l", "t_trim_r") else Qt.OpenHandCursor)
-                self.setToolTip(f"{tx.text}\n{tx.start:.2f}s, {tx.duration:.2f}s long\n"
+                self.setToolTip(f"{tx.text}\n" + num(f"{tx.start:.2f}s, {tx.duration:.2f}s long\n") +
                                 "Drag: move · Edges: change length · Double-click: edit · Right-click: more")
                 return
             x, spart = self._sound_hit(pos)
             if x is not None:
                 self.setCursor(Qt.SizeHorCursor if spart in ("s_trim_l", "s_trim_r") else Qt.OpenHandCursor)
-                self.setToolTip(f"{x.name}\n{x.start:.2f}s, {x.duration:.2f}s long, volume {x.volume * 100:.0f}%\n"
+                self.setToolTip(f"{x.name}\n" + num(f"{x.start:.2f}s, {x.duration:.2f}s long")
+                                + f", volume {x.volume * 100:.0f}%\n"
                                 "Drag: move · Edges: trim · Right-click: volume / delete")
                 return
             c, part = self._hit(pos)
@@ -1560,9 +1563,9 @@ class TimelineView(QWidget):
                 slip = self.mode == "slip" or (e.modifiers() & (Qt.AltModifier | Qt.ShiftModifier))
                 self.setCursor(Qt.OpenHandCursor if slip else Qt.PointingHandCursor)
                 f = self.project.footage.get(c.footage_id)
-                spd = speed_label(c.speed, c.ramp)
+                spd = num(speed_label(c.speed, c.ramp))
                 marks = marks_text(c)
-                self.setToolTip(f"{f.name if f else ''}\nSource {c.src_in:.2f}s → {c.src_out:.2f}s"
+                self.setToolTip(f"{f.name if f else ''}\nSource " + num(f"{c.src_in:.2f}s → {c.src_out:.2f}s")
                                 + (f" · speed {spd}" if spd else "") + "\n" + (marks + "\n" if marks else "")
                                 + ("Drag: reorder" if self.magnetic else "Drag: place anywhere (magnet off)")
                                 + " · Alt/Shift+drag: slip · Edges: trim")
@@ -1843,94 +1846,87 @@ class TimelinePanel(QWidget):
         self.scroll.valueChanged.connect(self._on_scroll)
         self.view.view_changed.connect(self._sync_scroll)
 
-        self.btn_undo = QToolButton(text="↶ Undo")
-        self.btn_undo.setToolTip("Undo the last change (Ctrl+Z)")
-        self.btn_redo = QToolButton(text="↷ Redo")
-        self.btn_redo.setToolTip("Redo the change you undid (Ctrl+Shift+Z or Ctrl+Y)")
+        def tool(icon: str, text: str, tip: str, **kw) -> QToolButton:
+            """An icon button: its name is in the tooltip (and for screen readers)."""
+            b = QToolButton(text=text, **kw)
+            b.setObjectName("tool")
+            b.setIcon(tool_icon(icon))
+            b.setIconSize(QSize(18, 18))
+            b.setToolButtonStyle(Qt.ToolButtonIconOnly)
+            b.setAccessibleName(text)
+            b.setToolTip(tip)
+            return b
+
+        self.btn_undo = tool("undo", "Undo", "Undo the last change (Ctrl+Z)")
+        self.btn_redo = tool("redo", "Redo", "Redo the change you undid (Ctrl+Shift+Z or Ctrl+Y)")
         for b in (self.btn_undo, self.btn_redo):
             b.setEnabled(False)
-        self.btn_move = QToolButton(text="↔ Move", checkable=True, checked=True)
-        self.btn_slip = QToolButton(text="⇋ Slip", checkable=True)
-        self.btn_move.setToolTip("Drag clips to reorder them. Drag clip edges to trim.")
-        self.btn_slip.setToolTip("Drag inside a clip to slide which moment it shows (keeps its length).\n"
-                                 "Tip: hold Alt or Shift in Move mode to slip temporarily.")
+        self.btn_move = tool("move", "Move", "Move: drag clips to reorder them, drag clip edges to trim.",
+                             checkable=True, checked=True)
+        self.btn_slip = tool("slip", "Slip",
+                             "Slip: drag inside a clip to slide which moment it shows (keeps its length).\n"
+                             "Tip: hold Alt or Shift in Move mode to slip temporarily.", checkable=True)
         grp = QButtonGroup(self)
         grp.addButton(self.btn_move)
         grp.addButton(self.btn_slip)
         self.btn_move.toggled.connect(lambda on: setattr(self.view, "mode", "move" if on else "slip"))
-        self.btn_magnet = QToolButton(text="🧲 Magnetic", checkable=True, checked=True)
-        self.btn_magnet.setToolTip("Magnetic timeline: clips stay together, a moved clip goes in at a cut and "
-                                   "deleting closes the gap.\nOff: drag a clip anywhere to make space; where it was "
-                                   "stays black, and deleting leaves a black gap (M).")
+        self.btn_magnet = tool("magnet", "Magnetic timeline", "", checkable=True, checked=True)
         self.btn_magnet.toggled.connect(self._magnet_toggled)
-        self.btn_split = QToolButton(text="✂ Split")
-        self.btn_delete = QToolButton(text="🗑 Delete")
-        self.btn_fade = QToolButton(text="◐ Fade")
-        self.btn_fade.setToolTip("Fade the picture and / or sound in from black at the start of the timeline "
-                                 "and out at its end")
+        self.btn_split = tool("split", "Split", "Split the clip at the playhead (S)")
+        self.btn_delete = tool("delete", "Delete", "Delete the selected clip (Del)")
+        self.btn_fade = tool("fade", "Fade", "")
         self.btn_fade.setPopupMode(QToolButton.InstantPopup)
         self.btn_fade.setMenu(self._fade_menu())
-        self.btn_hook = QToolButton(text="🎣 Hook")
-        self.btn_hook.setToolTip("Choose the opening hook (H): the strongest moments of the whole video as "
-                                 "thumbnails, the best ticked. Tick others, ask for more, and set how many clips "
-                                 "it has. Undo brings the previous hook back.")
-        self.btn_alt = QToolButton(text="🔀 Other moment")
-        self.btn_alt.setToolTip("Swap the selected clip for the best moment close by in its footage (R). Its length "
-                                "follows the new moment. Click again for the next one; Undo brings the previous back.")
-        self.btn_link = QToolButton(text="🔗 Link", checkable=True)
-        self.btn_link.setToolTip("Multicam: the camera angles of the selected clip are linked to it — trimming, "
-                                 "slipping or Other moment on either keeps every angle in sync. Click to unlink "
-                                 "them (edit them on their own), click again to link and re-sync (Ctrl+L).")
-        self.btn_link.setEnabled(False)
-        self.btn_fit = QToolButton(text="⇔ Fit")
-        self.btn_fit.setToolTip("Zoom so the whole edit fits the timeline's width (Shift+Z)")
+        self.btn_more = QToolButton(text="More ▾")
+        self.btn_more.setObjectName("tool")
+        self.btn_more.setToolTip("Choose the hook, another moment for a clip, link camera angles, lane heights")
+        self.btn_more.setPopupMode(QToolButton.InstantPopup)
+        self.btn_more.setMenu(self._more_menu())
+        self.btn_fit = tool("fit", "Fit", "Fit: zoom so the whole edit fits the timeline's width (Shift+Z)")
         self.btn_zoom_out = QToolButton(text="−")
         self.btn_zoom_out.setToolTip("Zoom out (Ctrl+−, or Ctrl+wheel on the timeline)")
         self.btn_zoom_in = QToolButton(text="+")
         self.btn_zoom_in.setToolTip("Zoom in (Ctrl+=, or Ctrl+wheel on the timeline)")
+        for b in (self.btn_zoom_out, self.btn_zoom_in):
+            b.setObjectName("tool")
         self.zoom = QSlider(Qt.Horizontal)
         self.zoom.setRange(1, int(MAX_PPS))
         self.zoom.setValue(40)
-        self.zoom.setFixedWidth(110)
+        self.zoom.setFixedWidth(90)
         self.zoom.setToolTip("Timeline zoom")
         self.zoom.valueChanged.connect(lambda v: self.view.set_zoom(float(v)) if abs(v - self.view.pps) > 0.5 else None)
         self.btn_fit.clicked.connect(self.view.fit)
         self.btn_zoom_out.clicked.connect(lambda: self.view.zoom_by(1 / 1.5))
         self.btn_zoom_in.clicked.connect(lambda: self.view.zoom_by(1.5))
-        self.btn_heights = QToolButton(text="↕ Lanes")
-        self.btn_heights.setToolTip("Height of the video, layer and sound lanes (or drag a lane's bottom edge)")
-        self.btn_heights.setPopupMode(QToolButton.InstantPopup)
-        self.btn_heights.setMenu(self._heights_menu())
         self.lbl = QLabel("")
-        self.lbl.setStyleSheet("color: #8b909a;")
+        self.lbl.setStyleSheet(f"color: {HINT};")
+        self.lbl_overlap = QLabel("")
+        self.lbl_overlap.setStyleSheet("color: #f0b429;")
+        self.lbl_overlap.hide()
 
         # Wraps onto a second row when the timeline is narrow, instead of hiding buttons or widening the window.
-        top = FlowBar(hspacing=6, vspacing=2)
+        top = FlowBar(hspacing=3, vspacing=2)
         top.flow.setContentsMargins(4, 2, 4, 2)
 
         def sep():
-            lbl = QLabel("|")
-            lbl.setStyleSheet("color: #45484f;")
-            return lbl
+            line = QFrame()
+            line.setFixedSize(1, 18)
+            line.setStyleSheet("background: #3a3d45;")
+            return line
 
-        top.add(self.btn_undo, self.btn_redo, sep(), self.btn_move, self.btn_slip, self.btn_magnet, self.btn_split,
-                self.btn_delete,
-                self.btn_fade, sep(), self.btn_hook, self.btn_alt, self.btn_link)
+        top.add(self.btn_undo, self.btn_redo, sep(), self.btn_move, self.btn_slip, self.btn_magnet, sep(),
+                self.btn_split, self.btn_delete, self.btn_fade, self.btn_more)
         self.lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        # Always room for the clip count and length; the overlap warning after it may be clipped (tooltip).
-        self.lbl.setMinimumWidth(self.lbl.fontMetrics().horizontalAdvance("000 clips · 00:00:00") + 8)
-        top.add(self.lbl)
+        self.lbl.setAlignment(Qt.AlignVCenter | Qt.AlignRight)
+        top.add(self.lbl, self.lbl_overlap)
         zoom = QWidget()
         row = QHBoxLayout(zoom)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(6)
-        row.addWidget(QLabel("Zoom"))
-        row.addWidget(self.btn_zoom_out)
-        row.addWidget(self.zoom)
-        row.addWidget(self.btn_zoom_in)
-        row.addWidget(self.btn_fit)
-        row.addWidget(self.btn_heights)
+        row.setSpacing(3)
+        for w in (self.btn_zoom_out, self.zoom, self.btn_zoom_in, self.btn_fit):
+            row.addWidget(w)
         top.add(zoom)
+        self.toolbar = top
         # The lanes scroll up / down when they are taller than the panel (taller lanes, more video layers).
         self.area = QScrollArea()
         self.area.setWidget(self.view)
@@ -1950,17 +1946,47 @@ class TimelinePanel(QWidget):
         lay.addWidget(self.scroll)
         self.view.heights_changed.connect(lambda _h: self._sync_heights())
 
+    def lanes_height(self) -> int:
+        """The height that shows every lane: buttons, lanes and the scroll bar."""
+        return self.toolbar.sizeHint().height() + self.view.minimumHeight() + self.scroll.sizeHint().height()
+
     def _magnet_toggled(self, on: bool):
         self.view.magnetic = on
-        self.btn_magnet.setText("🧲 Magnetic" if on else "🧲 Free")
+        self.btn_magnet.setToolTip(
+            f"Magnetic timeline: {'on' if on else 'off'} (M)\n"
+            "On: clips stay together, a moved clip goes in at a cut and deleting closes the gap.\n"
+            "Off: drag a clip anywhere to make space; where it was stays black, and deleting leaves a black gap.")
         self.magnet_changed.emit(on)
 
     def set_magnetic(self, on: bool):
         self.btn_magnet.setChecked(on)
         self._magnet_toggled(on)
 
-    def _heights_menu(self) -> QMenu:
+    def _more_menu(self) -> QMenu:
+        """What is used less often than the buttons, each with its name and shortcut (the keys themselves are
+        the Edit menu's, so they are only written here)."""
         m = QMenu(self)
+        m.setToolTipsVisible(True)
+        self.act_hook = m.addAction("🎣 Choose the hook…\tH")
+        self.act_hook.setToolTip("Choose the opening hook: the strongest moments of the whole video as thumbnails, "
+                                 "the best ticked. Tick others, ask for more, and set how many clips it has. Undo "
+                                 "brings the previous hook back.")
+        self.act_alt = m.addAction("🔀 Other moment for the clip\tR")
+        self.act_alt.setToolTip("Swap the selected clip for the best moment close by in its footage. Its length "
+                                "follows the new moment. Again for the next one; Undo brings the previous back.")
+        self.act_link = m.addAction("🔗 Link camera angles\tCtrl+L")
+        self.act_link.setCheckable(True)
+        self.act_link.setEnabled(False)
+        self.act_link.setToolTip("Multicam: the camera angles of the selected clip are linked to it — trimming, "
+                                 "slipping or Other moment on either keeps every angle in sync. Untick to edit "
+                                 "them on their own, tick to link and re-sync.")
+        m.addSeparator()
+        m.addMenu(self._heights_menu())
+        return m
+
+    def _heights_menu(self) -> QMenu:
+        m = QMenu("↕ Lane heights", self)
+        m.menuAction().setToolTip("Height of the video, layer and sound lanes (or drag a lane's bottom edge)")
         box = QWidget()
         f = QFormLayout(box)
         f.setContentsMargins(10, 8, 10, 8)
@@ -2013,7 +2039,7 @@ class TimelinePanel(QWidget):
         self.fade_len_group.setExclusive(True)
         lengths = QHBoxLayout()
         for k, v in enumerate(self.FADE_LENGTHS):
-            b = QPushButton(f"{v:g} s", checkable=True)
+            b = QPushButton(num(f"{v:g} s"), checkable=True)
             b.setObjectName("toggle")
             self.fade_len_group.addButton(b, k)
             lengths.addWidget(b)
@@ -2068,7 +2094,12 @@ class TimelinePanel(QWidget):
         s = self.view.project.settings
         on = (s.fade_in > 0 or s.fade_out > 0) and (s.fade_picture or s.fade_sound)
         ends = "/".join(n for n, v in (("in", s.fade_in), ("out", s.fade_out)) if v > 0)
-        self.btn_fade.setText("◐ Fade" + (f" {ends} {max(s.fade_in, s.fade_out):g} s" if on else ""))
+        now = f"Fade {ends}: {num(f'{max(s.fade_in, s.fade_out):g}')} s" if on else "Fade: none"
+        self.btn_fade.setToolTip(now + "\nFade the picture and / or sound in from black at the start of the timeline "
+                                 "and out at its end")
+        self.btn_fade.setProperty("on", bool(on))      # highlighted while the edit has a fade
+        self.btn_fade.style().unpolish(self.btn_fade)
+        self.btn_fade.style().polish(self.btn_fade)
 
     def _on_scroll(self, v):
         if abs(v - self.view.scroll_x) >= 1:
@@ -2091,7 +2122,10 @@ class TimelinePanel(QWidget):
         n = len(v.project.clips)
         bad = len(v._conflicts)
         txt = f"{n} clips · {fmt_time(v.project.duration, frames=False)}"
-        if bad:
-            txt += f"  ·  ⚠ {bad} clips overlap / too close to another clip from the same footage"
-        self.lbl.setText(txt)
-        self.lbl.setToolTip(txt)   # clipped when the timeline is narrow
+        if self.lbl.text() != txt:
+            self.lbl.setText(txt)
+            self.lbl.setMinimumWidth(self.lbl.sizeHint().width())    # never cut off: the row wraps instead
+        self.lbl_overlap.setText(f"⚠ {bad}")
+        self.lbl_overlap.setToolTip(f"{bad} clips overlap or are too close to another clip from the same footage "
+                                    "(marked on the timeline). R gives a clip another moment.")
+        self.lbl_overlap.setVisible(bad > 0)

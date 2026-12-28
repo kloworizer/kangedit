@@ -250,12 +250,14 @@ def test_autosave_saves_in_place_and_keeps_untitled_work(window, tmp_path):
     window.a_autosave.setChecked(True)
     window.project.dirty = True
     window._autosave()                                           # untitled: a recovery copy only
+    window._wait_autosave()                                      # (written in the background)
     assert autosave.recovery_path().exists() and window.project.dirty and window.project.path is None
     path = str(tmp_path / ("a" + Project.FILE_EXT))
     window.project.save(path)
     window.project.clips[0].volume = 0.5
     window.project.dirty = True
     window._autosave()
+    window._wait_autosave()
     assert not window.project.dirty and Project.load(path).clips[0].volume == 0.5
     assert len(autosave.backups(path)) == 1                      # the version before the change
     window.set_project(Project())

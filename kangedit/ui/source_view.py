@@ -10,7 +10,7 @@ from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTextEdit, QVBoxLayout, QWidget
 
-from .theme import fmt_time
+from .theme import fmt_time, num
 
 MARKED = QColor(70, 120, 200, 110)       # words inside the marks
 SPOKEN = QColor(240, 180, 41, 150)       # the word at the playhead
@@ -232,5 +232,5 @@ class SourcePanel(QWidget):
         self.words.show_state(t, mark_in, mark_out)
         a = mark_in if mark_in is not None else 0.0
         b = mark_out if mark_out is not None else self.bar.duration
-        self.lbl.setText(f"In {fmt_time(a, fps)} · Out {fmt_time(b, fps)} · {max(0.0, b - a):.2f} s"
+        self.lbl.setText(f"In {fmt_time(a, fps)} · Out {fmt_time(b, fps)} · {num(f'{max(0.0, b - a):.2f}')} s"
                          + ("" if mark_in is not None or mark_out is not None else " (the whole file)"))

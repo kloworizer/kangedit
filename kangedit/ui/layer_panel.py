@@ -34,7 +34,7 @@ LAYER_HELP = (
     "• Higher layers are in front; right-click a layer for more layers, a clip for fades, rotation, split, "
     "duplicate and multicam layouts<br>"
     "• Multicam angles are <b>🔗 linked</b> to their main clip: dragging an angle slips them all, its edges trim "
-    "them all, R gives them another moment, together. <b>🔗 Link</b> (Ctrl+L) unlinks them to edit one on its "
+    "them all, R gives them another moment, together. <b>More → Link camera angles</b> (Ctrl+L) unlinks them to edit one on its "
     "own, and links it back in sync"
 )
 
@@ -85,7 +85,7 @@ class LayerPanel(QScrollArea):
         self.body = QWidget()
         v = QVBoxLayout(self.body)
         v.setContentsMargins(0, 0, 0, 0)
-        self.b_color = QPushButton("🎨 Color, log, LUT, trim && speed…")
+        self.b_color = QPushButton("Color, log, LUT, trim && speed…")
         self.b_color.setToolTip("Refine this layer clip like a main-track clip in the Clip tab: log conversion, "
                                 "exposure and color, auto color, look LUT, source in / out, speed and volume")
         self.b_color.clicked.connect(lambda: self._emit("ov_color"))
