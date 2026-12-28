@@ -6,6 +6,8 @@ and the Release workflow uses that section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-28
+
 ### Added
 - **Preview quality** (540p / 720p / 1080p, next to *Color* under the viewer, or *View → Preview quality*): a sharper
   picture on a fast computer, remembered between sessions. Export is always in full quality.
