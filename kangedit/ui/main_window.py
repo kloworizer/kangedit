@@ -95,11 +95,11 @@ class RefineTabs(QTabWidget):
         # which are kept compact for it.
         self.setUsesScrollButtons(False)
         self.tabBar().setElideMode(Qt.ElideNone)
-        self.setStyleSheet("QTabBar::tab { padding: 6px 7px; }")
+        self.setStyleSheet("QTabBar::tab { padding: 6px 5px; }")
 
     def tabs_width(self) -> int:
         """The width every tab needs (the panel's narrowest)."""
-        return self.tabBar().sizeHint().width() + 6
+        return self.tabBar().sizeHint().width() + 2
 
     def add(self, panel: QWidget, label: str) -> None:
         page = panel

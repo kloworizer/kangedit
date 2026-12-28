@@ -413,15 +413,15 @@ class Viewer(QWidget):
                        (self.btn_play, "Play / Pause (Space)"), (self.btn_next, "Next clip (Down)"),
                        (self.btn_end, "Go to end (End)")):
             b.setToolTip(tip)
-            b.setStyleSheet("padding: 5px 4px;")
-            b.setFixedWidth(34)
+            b.setStyleSheet("padding: 5px 3px;")
+            b.setFixedWidth(28)
         self.btn_play.clicked.connect(self.toggle_play)
         self.btn_start.clicked.connect(lambda: self.seek(0))
         self.btn_end.clicked.connect(lambda: self.seek(max(0.0, self.project.duration - 1e-3)))
         self.btn_prev.clicked.connect(self.prev_clip)
         self.btn_next.clicked.connect(self.next_clip)
         self.lbl_time = QLabel("00:00:00 / 00:00:00")
-        self.lbl_time.setStyleSheet("font-family: Consolas, monospace; font-size: 13px;")
+        self.lbl_time.setStyleSheet("font-family: Consolas, monospace; font-size: 12px;")
         self.lbl_info = QLabel("")
         self.lbl_info.setStyleSheet("color: #8b909a;")
         # Clipped rather than widening the window: a long clip name would otherwise set its minimum width.
@@ -434,6 +434,7 @@ class Viewer(QWidget):
         self.cb_adjust.currentIndexChanged.connect(lambda _: self.set_adjust_mode(self.cb_adjust.currentData()))
         self.btn_quality = QToolButton(text="540p")
         self.btn_quality.setObjectName("tool")
+        self.btn_quality.setStyleSheet("padding: 4px 5px;")
         self.btn_quality.setToolTip("Preview quality: how sharp the picture is here. Lower it when playback "
                                     "stutters.\nExport is always in full quality. (Proxies show no more detail "
                                     "than the proxy files have.)")
@@ -449,8 +450,8 @@ class Viewer(QWidget):
             self.quality_actions[q] = a
         self.btn_quality.setMenu(self.quality_menu)
         self.btn_full = QPushButton("⛶")
-        self.btn_full.setFixedWidth(36)
-        self.btn_full.setStyleSheet("padding: 5px 4px;")
+        self.btn_full.setFixedWidth(30)
+        self.btn_full.setStyleSheet("padding: 5px 3px;")
         self.btn_full.setToolTip("Full screen preview (F11, or double-click the picture). Esc to leave.")
         self.btn_full.clicked.connect(self.toggle_fullscreen)
         self.canvas.background_activated.connect(self.toggle_fullscreen)
@@ -473,7 +474,7 @@ class Viewer(QWidget):
             b.setCheckable(True)
             b.setToolTip(tip)
             b.setFocusPolicy(Qt.NoFocus)
-            b.setStyleSheet("padding: 3px 6px;")
+            b.setStyleSheet("padding: 3px 5px;")
         self.btn_timeline.setChecked(True)
         self.btn_source.setEnabled(False)
         self.btn_timeline.clicked.connect(lambda: self.show_timeline())
@@ -487,7 +488,7 @@ class Viewer(QWidget):
         self.source_panel.use.connect(lambda how: self.use_source.emit(self.source_fid, *self.marked_range(), how))
         self.source_panel.transcribe.connect(lambda: self.transcribe_source.emit(self.source_fid))
         bar = QHBoxLayout()
-        bar.setSpacing(4)
+        bar.setSpacing(3)
         bar.addWidget(self.btn_timeline)
         bar.addWidget(self.btn_source)
         bar.addWidget(self.lbl_time)
