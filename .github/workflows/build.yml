@@ -28,7 +28,7 @@ jobs:
         include:
           - os: windows-latest
             platform: windows-x64
-          - os: macos-15
+          - os: macos-latest
             platform: macos-arm64
           - os: ubuntu-22.04        # oldest supported glibc, so the build runs on more distributions
             platform: linux-x64

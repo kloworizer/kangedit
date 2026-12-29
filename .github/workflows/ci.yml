@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-15]
+        os: [ubuntu-22.04, windows-latest, macos-latest]
         python: ["3.10", "3.12"]
     timeout-minutes: 30         # a hung test fails the job (with its stacks) instead of running for hours
     runs-on: ${{ matrix.os }}
